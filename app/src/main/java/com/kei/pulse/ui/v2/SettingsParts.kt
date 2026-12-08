@@ -81,6 +81,7 @@ enum class SettingsCategory(val title: String, val blurb: String) {
     OVERLAY("Overlay & Quick Access", "Live stats over your games, and the in-game Quick Access bar."),
     APPEARANCE("Appearance", "Theme and joystick lighting."),
     DIAGNOSTICS("Diagnostics & About", "Logs for reporting a problem, the version and supported devices."),
+    DANGER_ZONE("Danger zone", "Options that can overheat the device if misused."),
 }
 
 private fun SettingsCategory.icon(): ImageVector = when (this) {
@@ -89,6 +90,7 @@ private fun SettingsCategory.icon(): ImageVector = when (this) {
     SettingsCategory.OVERLAY -> Icons.Rounded.WebAsset
     SettingsCategory.APPEARANCE -> Icons.Rounded.Palette
     SettingsCategory.DIAGNOSTICS -> Icons.Rounded.MonitorHeart
+    SettingsCategory.DANGER_ZONE -> Icons.Rounded.Info
 }
 
 /** "Settings" + the category list. [showSelection] = false on a narrow screen (the list is its own page). */

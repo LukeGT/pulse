@@ -1293,6 +1293,10 @@ class TunerViewModel(
         }
     }
 
+    fun setAllowFanOff(enabled: Boolean) {
+        viewModelScope.launch { settingsStorage.persistAllowFanOff(enabled) }
+    }
+
     fun setDetailedLogging(enabled: Boolean) {
         viewModelScope.launch {
             settingsStorage.persistDetailedLogging(enabled)

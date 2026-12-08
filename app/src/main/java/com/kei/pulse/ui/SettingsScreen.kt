@@ -108,6 +108,7 @@ fun SettingsScreen(
     onTileTapBehaviorChange: (TileInteractionBehavior) -> Unit,
     onApplyLastProfileOnBootChange: (Boolean) -> Unit,
     onDetailedLoggingChange: (Boolean) -> Unit = {},
+    onAllowFanOffChange: (Boolean) -> Unit = {},
     onShareDiagnostics: () -> Unit = {},
     latestAnomaly: String? = null,
     sleepProfileOptions: List<PerformanceProfile>,
@@ -240,6 +241,41 @@ fun SettingsScreen(
                 com.kei.pulse.ui.v2.PulseSwitch(
                     checked = settings.applyLastProfileOnBoot,
                     onCheckedChange = onApplyLastProfileOnBootChange,
+                )
+            }
+        }
+
+        if (category == com.kei.pulse.ui.v2.SettingsCategory.DANGER_ZONE) SettingsSection(title = "Fan limits") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Allow fan to turn off (0%)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Lets Custom curves and Hold mode go below the 20% vendor minimum, down to fully off " +
+                            "(0% = fan stopped, with a few degrees of hysteresis before it restarts). Thermal " +
+                            "safeguards still apply: full fan at 90 \u00B0C, and Android's thermal floors.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "Warning: a stopped or very slow fan can let the device run hot, which can throttle " +
+                            "performance or shorten its life. Below roughly 20% some fans stall. Use at your own risk.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                com.kei.pulse.ui.v2.PulseSwitch(
+                    checked = settings.allowFanOff,
+                    onCheckedChange = onAllowFanOffChange,
                 )
             }
         }

@@ -109,6 +109,11 @@ data class AppSettings(
      * while on, and captures nothing until enabled. Non-lifecycle (does NOT gate the watcher service).
      */
     val detailedLoggingEnabled: Boolean = false,
+    /**
+     * Opt-in ("Danger zone"): Custom curves and Hold mode may go below the [FanCurve.MIN_PERCENT] vendor minimum
+     * down to [FanCurve.OFF_PERCENT] = fan fully off. Default OFF = the 20% floor everywhere.
+     */
+    val allowFanOff: Boolean = false,
     val sleepProfileEnabled: Boolean = false,
     val sleepProfileId: String? = null,
     val hasPromptedQuickSettingsTile: Boolean = false,
