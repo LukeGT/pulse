@@ -118,4 +118,42 @@ class FanCurveTest {
         val c = FanCurve(listOf(FanCurvePoint(30, 40)))
         assertEquals(c, c.shiftedBy(0))
     }
+
+    // --- opt-in OFF floor (0 %) ---
+
+    @Test fun `by default a low point is clamped up to the 20 percent floor`() {
+        assertEquals(FanCurve.MIN_PERCENT, FanCurve(listOf(FanCurvePoint(30, 0))).percentFor(30))
+        assertEquals(FanCurve.MIN_PERCENT, FanCurve(listOf(FanCurvePoint(30, 5))).percentFor(30))
+        assertEquals(FanCurve.MIN_PERCENT, FanCurve(listOf(FanCurvePoint(30, 0), FanCurvePoint(60, 50))).percentForExact(30f).toInt())
+    }
+
+    @Test fun `with the off floor a point may go down to 0 but not below`() {
+        val off = FanCurve.OFF_PERCENT
+        assertEquals(0, FanCurve(listOf(FanCurvePoint(30, 0))).percentFor(30, off))
+        assertEquals(5, FanCurve(listOf(FanCurvePoint(30, 5))).percentFor(30, off))
+        assertEquals(0, FanCurve(listOf(FanCurvePoint(30, -9))).percentFor(30, off))
+    }
+
+    @Test fun `a saved curve with off points is only clamped at evaluation, never rewritten`() {
+        val c = FanCurve(listOf(FanCurvePoint(30, 0), FanCurvePoint(60, 50)))
+        assertEquals(0, c.percentFor(30, FanCurve.OFF_PERCENT))
+        assertEquals(20, c.percentFor(30))
+        assertEquals(0, c.points.first().percent)
+    }
+
+    @Test fun `empty curve is the vendor floor, never off`() {
+        assertEquals(FanCurve.MIN_PERCENT, FanCurve(emptyList()).percentFor(60, FanCurve.OFF_PERCENT))
+    }
+
+    @Test fun `with the off floor a bias never switches the fan off`() {
+        val c = FanCurve(listOf(FanCurvePoint(30, 25), FanCurvePoint(80, 95)))
+        assertEquals(1, c.shiftedBy(-30, FanCurve.OFF_PERCENT).points.first().percent)
+        assertEquals(0, FanCurve(listOf(FanCurvePoint(30, 0))).shiftedBy(-10, FanCurve.OFF_PERCENT).points.first().percent)
+        assertEquals(20, c.shiftedBy(-30).points.first().percent) // default: unchanged
+    }
+
+    @Test fun `percentToDuty honours the floor`() {
+        assertEquals(10000, FanCurve.percentToDuty(0, 50000))
+        assertEquals(0, FanCurve.percentToDuty(0, 50000, FanCurve.OFF_PERCENT))
+    }
 }

@@ -116,4 +116,12 @@ class FanGraphGeometryTest {
         val two = listOf(FanCurvePoint(30, 40), FanCurvePoint(90, 100))
         assertEquals(two, FanCurveEditing.removePoint(two, index = 0))
     }
+
+    @Test fun `the editor floor is 20 by default and 0 with the off setting`() {
+        assertEquals(FanCurve.MIN_PERCENT, FanGraphGeometry.fromNorm(0.5f, 2f).percent)
+        assertEquals(0, FanGraphGeometry.fromNorm(0.5f, 2f, FanCurve.OFF_PERCENT).percent)
+        assertEquals(FanCurve.MIN_PERCENT, FanCurveEditing.movePoint(curve, 0, 30, 0)[0].percent)
+        assertEquals(0, FanCurveEditing.movePoint(curve, 0, 30, -5, FanCurve.OFF_PERCENT)[0].percent)
+        assertEquals(0, FanCurveEditing.addPoint(curve, 60, -3, FanCurve.OFF_PERCENT).first { it.tempC == 60 }.percent)
+    }
 }
