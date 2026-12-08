@@ -153,6 +153,7 @@ data class FanCurveEditorBindings(
     val bias: Int,                  // Cooler/Quieter live offset (±, % shifted on top of the base)
     val smartEnabled: Boolean,      // closed-loop temp-target mode (vs the manual curve)
     val targetTempC: Int,           // Smart-mode target SoC temperature
+    val allowOff: Boolean = false,  // the opt-in "Allow fan to turn off (0%)" setting: editor floor 0 instead of 20
     val calibrating: Boolean,
     val onCurveChange: (FanCurve) -> Unit,
     val onResponseStepChange: (Int) -> Unit,

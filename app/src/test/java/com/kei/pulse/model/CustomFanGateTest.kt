@@ -86,4 +86,9 @@ class CustomFanGateTest {
         val s = CustomFanGate.next(CustomFanState(), tempC = engage, targetPercent = 20, floorPercent = floor)
         assertTrue(s.active)
     }
+
+    @Test fun `a target of OFF keeps PULSE in control even on a cool chip`() {
+        val s = CustomFanGate.next(CustomFanState(), tempC = 30, targetPercent = FanCurve.OFF_PERCENT, floorPercent = FanCurve.MIN_PERCENT)
+        assertTrue(s.active)
+    }
 }

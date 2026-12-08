@@ -78,8 +78,8 @@ data class FanCurve(val points: List<FanCurvePoint>) {
     }
 
     /** [percentFor] with the hard thermal override applied. Use this to actually drive the fan. */
-    fun effectivePercent(tempC: Int): Int =
-        if (tempC >= THERMAL_OVERRIDE_C) 100 else percentFor(tempC)
+    fun effectivePercent(tempC: Int, floor: Int = MIN_PERCENT): Int =
+        if (tempC >= THERMAL_OVERRIDE_C) 100 else percentFor(tempC, floor)
 
     /**
      * This curve shifted by the Cooler/Quieter [bias] (% offset): every point's % moves up (cooler/louder)
@@ -88,7 +88,7 @@ data class FanCurve(val points: List<FanCurvePoint>) {
      * editor draws; the stored base curve is unchanged.
      */
     fun shiftedBy(bias: Int, floor: Int = MIN_PERCENT): FanCurve =
-        if (bias == 0) this
+        if (bias == 0 && floor == OFF_PERCENT) this
         else FanCurve(points.map { it.copy(percent = shiftPercent(it.percent, bias, floor)) })
 
     /** With the OFF floor a bias never switches the fan off (a point above 0 stays at least 1); an OFF point only moves up. */

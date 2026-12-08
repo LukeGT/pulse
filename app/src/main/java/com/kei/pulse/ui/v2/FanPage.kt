@@ -193,7 +193,7 @@ private fun CustomFan(editor: FanCurveEditorBindings, liveTempC: Int?, liveDutyP
                 TargetTemp(editor)
             } else {
                 SectionTitle("Curve")
-                FanCurveGraph(pointsState, biasState, editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))
+                FanCurveGraph(pointsState, biasState, FanCurve.floorFor(editor.allowOff), editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Fan %  ↑", style = metaStyle(11.5.sp))
                     Text("Temperature °C  →", style = metaStyle(11.5.sp))
@@ -347,6 +347,7 @@ private fun EndLabels(start: String, end: String) {
 private fun FanCurveGraph(
     pointsState: MutableState<List<FanCurvePoint>>,
     biasState: MutableState<Int>,
+    floorArg: Int,
     onCurveChangeArg: (FanCurve) -> Unit,
     liveTemp: Int?,
     liveDutyPercent: Int?,
@@ -359,10 +360,11 @@ private fun FanCurveGraph(
     val kneeFill = if (s.eclipse || s.crimson) Color.Black else s.cardBottom
     val grid = if (s.eclipse) Color.White.copy(alpha = 0.10f) else s.track
     val onCurveChange by rememberUpdatedState(onCurveChangeArg)
+    val floor by rememberUpdatedState(floorArg)
     val textMeasurer = rememberTextMeasurer()
     val tickStyle = metaStyle(9.5.sp)
     val markerLabelStyle = metaStyle(10.5.sp, markerColor)
-    fun effective() = FanCurve(pointsState.value).shiftedBy(biasState.value)
+    fun effective() = FanCurve(pointsState.value).shiftedBy(biasState.value, floor)
 
     val d = LocalDensity.current
     val padL = with(d) { 26.dp.toPx() } // room for the % tick labels
@@ -378,7 +380,7 @@ private fun FanCurveGraph(
                     val w = size.width - padL - padR; val h = size.height - padT - padB
                     val bias = biasState.value
                     // Hit-test against the EFFECTIVE knee positions (where the dots are drawn).
-                    val effPts = FanCurve(pointsState.value).shiftedBy(bias).points
+                    val effPts = FanCurve(pointsState.value).shiftedBy(bias, floor).points
                     var idx = -1; var best = Float.MAX_VALUE
                     effPts.forEachIndexed { i, p ->
                         val (nx, ny) = FanGraphGeometry.toNorm(p.tempC, p.percent)
@@ -386,7 +388,7 @@ private fun FanCurveGraph(
                         if (dist < best) { best = dist; idx = i }
                     }
                     val downNp = FanGraphGeometry.fromNorm(
-                        (down.position.x - left) / w, (down.position.y - top) / h,
+                        (down.position.x - left) / w, (down.position.y - top) / h, floor,
                     )
                     if (best > 60f || idx < 0) {
                         // Empty spot: a TAP adds a knee here; a SWIPE should scroll the page. Watch
@@ -401,7 +403,7 @@ private fun FanCurveGraph(
                             }
                         }
                         if (moved) return@awaitEachGesture // it was a scroll — leave it to the page
-                        val added = FanCurveEditing.addPoint(pointsState.value, downNp.tempC, downNp.percent - bias)
+                        val added = FanCurveEditing.addPoint(pointsState.value, downNp.tempC, downNp.percent - bias, floor)
                         if (added.size != pointsState.value.size) {
                             pointsState.value = added
                             onCurveChange(FanCurve(pointsState.value))
@@ -418,9 +420,9 @@ private fun FanCurveGraph(
                         change.consume()
                         val nx = (change.position.x - left) / w
                         dragNy = (change.position.y - top) / h
-                        val np = FanGraphGeometry.fromNorm(nx, dragNy)
+                        val np = FanGraphGeometry.fromNorm(nx, dragNy, floor)
                         pointsState.value = FanCurveEditing.movePointBiased(
-                            pointsState.value, idx, np.tempC, np.percent, bias,
+                            pointsState.value, idx, np.tempC, np.percent, bias, floor,
                         )
                     }
                     // Dragged off the bottom of the graph → DELETE the knee (keeps ≥ 2).
@@ -463,11 +465,11 @@ private fun FanCurveGraph(
         if (pts.isNotEmpty()) {
             val path = Path()
             val first = FanGraphGeometry.TEMP_MIN_C.toFloat()
-            val start = ptF(first, effCurve.percentForExact(first))
+            val start = ptF(first, effCurve.percentForExact(first, floor))
             path.moveTo(start.x, start.y)
             var t = first + 1f
             while (t <= FanGraphGeometry.TEMP_MAX_C) {
-                val o = ptF(t, effCurve.percentForExact(t))
+                val o = ptF(t, effCurve.percentForExact(t, floor))
                 path.lineTo(o.x, o.y)
                 t += 1f
             }
@@ -481,7 +483,7 @@ private fun FanCurveGraph(
 
         // Live marker: a dot riding the effective curve at the current temp + the live fan speed.
         liveTemp?.let { tC ->
-            val ePct = effCurve.effectivePercent(tC)
+            val ePct = effCurve.effectivePercent(tC, floor)
             val o = pt(tC.coerceIn(FanGraphGeometry.TEMP_MIN_C, FanGraphGeometry.TEMP_MAX_C), ePct)
             drawLine(
                 markerColor.copy(alpha = 0.5f),
