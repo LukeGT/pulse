@@ -75,15 +75,16 @@ class FanCurveControllerTest {
         assertEquals(50000, w.last())
     }
 
-    @Test fun `with the off setting a low curve is not clamped up to the 20 percent floor`() {
+    @Test fun `with the off setting a target inside the dead zone is held at the spin-up duty`() {
         val w = mutableListOf<Int>()
-        val c = FanCurveController(writeDuty = { w += it }, readRpm = { null }).apply {
+        val c = FanCurveController(writeDuty = { w += it }, readRpm = { null }, writePower = {}).apply {
             period = 50000; slewPerSecond = 20; allowOff = true
-            curve = FanCurve(listOf(FanCurvePoint(30, 5))) // eased down from the 20% session start
+            curve = FanCurve(listOf(FanCurvePoint(30, 5)))
         }
         c.setTarget(30)
         repeat(3) { c.slew(1000) }
-        assertEquals(2500, w.last()) // 5% of 50000
+        assertEquals(20, c.appliedPercent)
+        assertEquals(10000, w.last())
     }
 
     @Test fun `a higher slew rate reaches the target in fewer passes`() {
@@ -265,5 +266,27 @@ class FanCurveControllerTest {
         c.slew(1000)
         assertEquals(20, c.appliedPercent)
         assertEquals(listOf("on", "duty10000"), l.ev)
+    }
+
+    @Test fun `powering on from off jumps straight to the spin-up duty`() {
+        val l = Log(); val c = offController(l).apply { slewPerSecond = 10 }
+        c.setTarget(35); c.slew(1000); l.ev.clear()
+        c.setTarget(70); c.slew(1000) // 10 %/s would crawl 0 -> 10; it must land on 20
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("on", "duty10000"), l.ev)
+    }
+
+    @Test fun `ramping down to a target of 0 goes straight to off once below the spin-up duty`() {
+        val l = Log(); val c = offController(l).apply { slewPerSecond = 10 }
+        c.setTarget(70); repeat(3) { c.slew(1000) }
+        assertTrue(c.appliedPercent >= 20)
+        c.setTarget(35)
+        var passes = 0
+        while (c.appliedPercent != 0 && passes++ < 20) {
+            c.slew(1000)
+            assertTrue("never sits in the dead zone", c.appliedPercent == 0 || c.appliedPercent >= 20)
+        }
+        assertEquals(0, c.appliedPercent)
+        assertEquals("off", l.ev.last())
     }
 }

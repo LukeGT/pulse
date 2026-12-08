@@ -96,13 +96,14 @@ class FanCurveController(
             appliedF = 100f // safety: jump to full at the thermal trip, don't ramp into an overheat
         } else {
             val maxStep = max(1f, slewPerSecond * dtMillis / 1000f)
-            val target = targetPercent.coerceAtLeast(floor).toFloat()
+            val target = deadZoneClamped(targetPercent.coerceAtLeast(floor)).toFloat()
             appliedF = when {
                 target > appliedF -> (appliedF + maxStep).coerceAtMost(target)
                 target < appliedF -> (appliedF - maxStep).coerceAtLeast(target)
                 else -> appliedF
             }
         }
+        if (allowOff && !forceFull) appliedF = leaveDeadZone(appliedF)
         sinceStateWriteMs += dtMillis
         if (allowOff && appliedPercent == FanCurve.OFF_PERCENT) {
             // OFF = duty 0 AND power state 0 (what SleepFan writes). The state is re-asserted every
@@ -122,6 +123,22 @@ class FanCurveController(
             lastWrittenDuty = duty
         }
     }
+
+    /**
+     * The fan does not spin below ~[FanCurve.MIN_PERCENT] duty, so with "allow fan off" the range between OFF and
+     * that spin-up point is a dead zone the fan must never sit in or crawl through: a target inside it is held at
+     * the spin-up duty (0 stays off), a ramp that would enter it from above goes straight to off (target 0), and
+     * powering on jumps straight to the spin-up duty. (A calibrated minimum spin is not persisted, so the spin-up
+     * point is the vendor floor.)
+     */
+    private fun deadZoneClamped(percent: Int): Int =
+        if (percent in (FanCurve.OFF_PERCENT + 1) until FanCurve.MIN_PERCENT) FanCurve.MIN_PERCENT else percent
+
+    private fun leaveDeadZone(applied: Float): Float =
+        if (applied > FanCurve.OFF_PERCENT && applied < FanCurve.MIN_PERCENT) {
+            if (deadZoneClamped(targetPercent.coerceAtLeast(floor)) == FanCurve.OFF_PERCENT) FanCurve.OFF_PERCENT.toFloat()
+            else FanCurve.MIN_PERCENT.toFloat()
+        } else applied
 
     private fun powerOnIfOff() {
         if (poweredOff) {
