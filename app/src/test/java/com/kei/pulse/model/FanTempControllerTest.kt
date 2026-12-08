@@ -61,4 +61,10 @@ class FanTempControllerTest {
         c.reset()
         assertEquals(20, c.update(78, 78, 1.0)) // as if fresh
     }
+
+    @Test fun `with the OFF floor the PI idles at 0 and recovers promptly after a long cold spell`() {
+        val c = FanTempController(minSpinPercent = FanCurve.OFF_PERCENT).apply { kp = 4.0; ki = 0.15 }
+        repeat(600) { assertEquals(0, c.update(40, 78, 1.0)) } // anti-windup: no deep negative integral
+        assertTrue("restarts within 2 s of the target being crossed", (1..2).map { c.update(81, 78, 1.0) }.last() > 0)
+    }
 }
