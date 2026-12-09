@@ -261,7 +261,6 @@ class MainActivity : ComponentActivity() {
                             },
                             onApplyLastProfileOnBootChange = viewModel::setApplyLastProfileOnBoot,
                             onDetailedLoggingChange = viewModel::setDetailedLogging,
-                            onAllowFanOffChange = viewModel::setAllowFanOff,
                             onShareDiagnostics = ::shareDiagnostics,
                             latestAnomaly = latestAnomaly,
                             sleepProfileOptions = state.displayProfiles,
@@ -379,6 +378,7 @@ class MainActivity : ComponentActivity() {
                                     onResponseStepChange = ::onFanResponseStepChanged,
                                     onBiasChange = ::onFanBiasChanged,
                                     onSmartToggle = ::onFanSmartToggled,
+                                    onAllowOffChange = viewModel::setAllowFanOff,
                                     onTargetTempChange = ::onFanTargetTempChanged,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )

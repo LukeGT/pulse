@@ -159,6 +159,7 @@ data class FanCurveEditorBindings(
     val onResponseStepChange: (Int) -> Unit,
     val onBiasChange: (Int) -> Unit,
     val onSmartToggle: (Boolean) -> Unit,
+    val onAllowOffChange: (Boolean) -> Unit = {},
     val onTargetTempChange: (Int) -> Unit,
     val onAutocalibrate: () -> Unit,
 )

@@ -23,6 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -242,6 +245,37 @@ private fun ColumnScope.TargetTemp(editor: FanCurveEditorBindings) {
     )
 }
 
+/** Opt-in 0 % (fan off) for the curve and Hold mode, marked as a dangerous setting: it can let the device run hot. */
+@Composable
+private fun AllowFanOffSwitch(editor: FanCurveEditorBindings) {
+    val warn = MaterialTheme.colorScheme.error
+    Column(
+        Modifier.fillMaxWidth()
+            .border(1.dp, warn.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Warning, contentDescription = null, tint = warn)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Allow fan to turn off (0%)", style = bodyStyle(15.sp, warn, FontWeight.SemiBold))
+                Text(
+                    "Lets Custom curves and Hold mode go below the 20% vendor minimum, down to fully off.",
+                    style = metaStyle(12.5.sp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            PulseSwitch(checked = editor.allowOff, onCheckedChange = editor.onAllowOffChange)
+        }
+        Text(
+            "Warning: a stopped or very slow fan can let the device run hot, which can throttle performance or " +
+                "shorten its life. Full fan at 90 \u00B0C and Android's thermal floors still apply.",
+            style = metaStyle(12.sp, warn),
+        )
+    }
+}
+
 /** The Custom fan's settings: hold a temperature or follow the curve; for the curve, its offset and response. */
 @Composable
 private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: MutableState<Int>) {
@@ -276,6 +310,7 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
         },
         style = metaStyle(12.sp),
     )
+    AllowFanOffSwitch(editor)
     if (!editor.smartEnabled) {
         // Cooler / Quieter: shifts the whole curve up (cooler, louder) or down (quieter, warmer).
         val bias = biasState.value

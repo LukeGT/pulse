@@ -110,7 +110,7 @@ data class AppSettings(
      */
     val detailedLoggingEnabled: Boolean = false,
     /**
-     * Opt-in ("Danger zone"): Custom curves and Hold mode may go below the [FanCurve.MIN_PERCENT] vendor minimum
+     * Opt-in (marked dangerous on the Fan page): Custom curves and Hold mode may go below the [FanCurve.MIN_PERCENT] vendor minimum
      * down to [FanCurve.OFF_PERCENT] = fan fully off. Default OFF = the 20% floor everywhere.
      */
     val allowFanOff: Boolean = false,
