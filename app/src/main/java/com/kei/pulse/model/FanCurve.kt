@@ -8,7 +8,7 @@ data class FanCurvePoint(val tempC: Int, val percent: Int)
 /**
  * A temperature→fan-% curve for the Odin 3's Custom fan mode. The fan % is linearly interpolated
  * between [points] (sorted by temp) and held flat below the first / above the last point. Every result
- * is clamped to [MIN_PERCENT]..100 so a bad curve can never drop the fan below the vendor-safe floor,
+ * is clamped to the floor ([MIN_PERCENT] by default, [OFF_PERCENT] when the opt-in "allow fan off" setting is on)..100,
  * and [effectivePercent] hard-forces 100% at/above [THERMAL_OVERRIDE_C] regardless of the curve (a
  * last-ditch thermal guard). The curve is the only thing the user edits; the controller turns its % into
  * a PWM duty and re-asserts it against the vendor fan service.
@@ -22,22 +22,23 @@ data class FanCurve(val points: List<FanCurvePoint>) {
      * even with only a few points). Held flat below the first / above the last knee. With ≤2 points it
      * degenerates to a straight line.
      */
-    fun percentFor(tempC: Int): Int = splineAt(tempC.toDouble()).roundToInt().coerceIn(MIN_PERCENT, 100)
+    fun percentFor(tempC: Int, floor: Int = MIN_PERCENT): Int =
+        splineAt(tempC.toDouble(), floor).roundToInt().coerceIn(floor, 100)
 
     /**
      * Float-precision spline value (clamped) — same curve as [percentFor] but un-rounded, for DRAWING a smooth
      * line. Sampling the integer [percentFor] gives a visibly stair-stepped line; this doesn't.
      */
-    fun percentForExact(tempC: Float): Float =
-        splineAt(tempC.toDouble()).coerceIn(MIN_PERCENT.toDouble(), 100.0).toFloat()
+    fun percentForExact(tempC: Float, floor: Int = MIN_PERCENT): Float =
+        splineAt(tempC.toDouble(), floor).coerceIn(floor.toDouble(), 100.0).toFloat()
 
     /** The monotone-cubic spline evaluated at [tempC] (un-rounded, un-clamped except the flat held ends). */
-    private fun splineAt(tempC: Double): Double {
+    private fun splineAt(tempC: Double, floor: Int): Double {
         val pts = points.sortedBy { it.tempC }.distinctBy { it.tempC }
-        if (pts.isEmpty()) return MIN_PERCENT.toDouble()
-        if (pts.size == 1) return pts.first().percent.coerceIn(MIN_PERCENT, 100).toDouble()
-        if (tempC <= pts.first().tempC) return pts.first().percent.coerceIn(MIN_PERCENT, 100).toDouble()
-        if (tempC >= pts.last().tempC) return pts.last().percent.coerceIn(MIN_PERCENT, 100).toDouble()
+        if (pts.isEmpty()) return MIN_PERCENT.toDouble() // no curve is never "fan off"
+        if (pts.size == 1) return pts.first().percent.coerceIn(floor, 100).toDouble()
+        if (tempC <= pts.first().tempC) return pts.first().percent.coerceIn(floor, 100).toDouble()
+        if (tempC >= pts.last().tempC) return pts.last().percent.coerceIn(floor, 100).toDouble()
 
         val n = pts.size
         val xs = DoubleArray(n) { pts[it].tempC.toDouble() }
@@ -77,24 +78,35 @@ data class FanCurve(val points: List<FanCurvePoint>) {
     }
 
     /** [percentFor] with the hard thermal override applied. Use this to actually drive the fan. */
-    fun effectivePercent(tempC: Int): Int =
-        if (tempC >= THERMAL_OVERRIDE_C) 100 else percentFor(tempC)
+    fun effectivePercent(tempC: Int, floor: Int = MIN_PERCENT): Int =
+        if (tempC >= THERMAL_OVERRIDE_C) 100 else percentFor(tempC, floor)
 
     /**
      * This curve shifted by the Cooler/Quieter [bias] (% offset): every point's % moves up (cooler/louder)
-     * or down (quieter), clamped to the safe [MIN_PERCENT]..100 range so the bias can never drop the fan
-     * below the floor or exceed full. The result is the *effective* curve the controller drives and the
+     * or down (quieter), clamped to [floor]..100 (with the OFF floor a bias never switches the fan off, see [shiftPercent]) so the
+     * bias can never drop the fan below the floor or exceed full. The result is the *effective* curve the controller drives and the
      * editor draws; the stored base curve is unchanged.
      */
-    fun shiftedBy(bias: Int): FanCurve =
-        if (bias == 0) this
-        else FanCurve(points.map { it.copy(percent = (it.percent + bias).coerceIn(MIN_PERCENT, 100)) })
+    fun shiftedBy(bias: Int, floor: Int = MIN_PERCENT): FanCurve =
+        if (bias == 0 && floor == OFF_PERCENT) this
+        else FanCurve(points.map { it.copy(percent = shiftPercent(it.percent, bias, floor)) })
+
+    /** With the OFF floor a bias never switches the fan off (a point above 0 stays at least 1); an OFF point only moves up. */
+    private fun shiftPercent(percent: Int, bias: Int, floor: Int): Int = when {
+        floor > OFF_PERCENT -> (percent + bias).coerceIn(floor, 100)
+        percent == OFF_PERCENT -> bias.coerceIn(OFF_PERCENT, 100)
+        else -> (percent + bias).coerceIn(OFF_PERCENT + 1, 100)
+    }
 
     /** Serialize to a compact "temp:percent,…" string for DataStore (same idiom as overlay elements). */
     fun serialize(): String = points.joinToString(",") { "${it.tempC}:${it.percent}" }
 
     companion object {
-        const val MIN_PERCENT = 20        // vendor-safe floor; never write the fan below this
+        const val MIN_PERCENT = 20        // vendor-safe floor; never write the fan below this (unless "allow fan off")
+        /** Opt-in floor: 0 means OFF (duty 0 and power state 0, as [SleepFan] does at screen-off). */
+        const val OFF_PERCENT = 0
+        /** The lowest curve/Hold value for the "allow fan off" setting. */
+        fun floorFor(allowOff: Boolean): Int = if (allowOff) OFF_PERCENT else MIN_PERCENT
         const val THERMAL_OVERRIDE_C = 90 // at/above this temp, force 100% regardless of the curve
         const val DEFAULT_SLEW = 10       // response: %/second the fan ramps toward the curve target (smooth)
         const val MIN_SLEW = 2            // slowest/smoothest ramp the user can pick
@@ -107,9 +119,9 @@ data class FanCurve(val points: List<FanCurvePoint>) {
             ),
         )
 
-        /** Convert a fan % (clamped to MIN..100) to a PWM duty value for the given [period]. */
-        fun percentToDuty(percent: Int, period: Int): Int =
-            (period * percent.coerceIn(MIN_PERCENT, 100)) / 100
+        /** Convert a fan % (clamped to floor..100) to a PWM duty value for the given [period]. */
+        fun percentToDuty(percent: Int, period: Int, floor: Int = MIN_PERCENT): Int =
+            (period * percent.coerceIn(floor, 100)) / 100
 
         /** Move [current] toward [target] by at most [stepPercent] — the response-smoothing lever. */
         fun easePercent(current: Int, target: Int, stepPercent: Int): Int {

@@ -116,8 +116,7 @@ class ForegroundAppMonitorService : Service() {
     }
 
     /** The duty the Custom fan means to hold right now (what the slew last wrote). */
-    private fun intendedFanDuty(): Int =
-        FanCurve.percentToDuty(fanCurveController.appliedPercent, fanCurveController.period)
+    private fun intendedFanDuty(): Int = fanCurveController.intendedDuty
     private var customFanSupportedCache: Boolean? = null // null = not yet probed (Odin-only node check)
     @Volatile private var customFanRunning = false
     /**
@@ -2117,6 +2116,10 @@ class ForegroundAppMonitorService : Service() {
         }
         fanTempMissingTicks = 0
         fanCurveController.slewPerSecond = settings.fanResponseStep
+        // Opt-in "Allow fan to turn off (0%)": without it the floor is the vendor minimum everywhere.
+        fanCurveController.allowOff = settings.allowFanOff
+        val fanFloor = FanCurve.floorFor(settings.allowFanOff)
+        fanTempController.minSpinPercent = fanFloor
         // Smooth the SoC temp (EMA) before targeting so ±1–2°C sensor noise doesn't wiggle the duty.
         val rawTemp = maxOf(t.cpuTempC ?: 0, t.gpuTempC ?: 0)
         val sm = smoothedFanTempC?.let { it * 0.6f + rawTemp * 0.4f } ?: rawTemp.toFloat()
@@ -2125,7 +2128,7 @@ class ForegroundAppMonitorService : Service() {
         // The fan's wanted duty % for this temp (PI when "Hold Target Temp", else the spline curve). During
         // AutoTDP, cascade the fan BELOW the clock-trim ceiling so it spins up first (buys GPU clocks on a hot
         // AAA game) instead of the clocks throttling while the fan idles. Otherwise the user's target.
-        val effectiveCurve = settings.fanCurve.shiftedBy(settings.fanBias)
+        val effectiveCurve = settings.fanCurve.shiftedBy(settings.fanBias, fanFloor)
         val wishedPercent: Int = if (settings.fanSmartEnabled) {
             val targetC = if (autoTdpPackage != null)
                 AutoTuneController.autoTdpFanTargetC(settings.fanTargetTempC, autoTune.thermalCeilingC())
@@ -2136,7 +2139,7 @@ class ForegroundAppMonitorService : Service() {
             // floor below can only ever RAISE the fan, never swap that forced 100 % for a lower floor.
             100
         } else {
-            effectiveCurve.percentFor(sm.roundToInt())
+            effectiveCurve.percentFor(sm.roundToInt(), fanFloor)
         }
         // GitHub #27: when ANDROID says the device is hot, the fan may not sit below a floor — however cool the
         // CPU/GPU sensors this loop regulates on read. Raising the wish also engages Custom past the idle gate.
@@ -2178,11 +2181,15 @@ class ForegroundAppMonitorService : Service() {
 
         // Active cooling: drive the Custom fan. Writing fan_mode=6 RESETS the Odin's duty to a ~50% mode-init
         // default, so pin our current intended duty in the SAME command (read-first → only on drift).
-        val intendedDuty = FanCurve.percentToDuty(fanCurveController.appliedPercent, fanCurveController.period)
-        fanController.ensureManualMode(intendedDuty)
+        fanController.ensureManualMode(fanCurveController.intendedDuty)
         if (settings.fanSmartEnabled || targetPercent > wishedPercent) {
             // Hold-Target mode, or the thermal floor is above what the curve wants: drive the duty directly.
-            fanCurveController.setTargetPercent(targetPercent)
+            // With "allow fan off", Hold's own PI output may reach 0 (= off) with the curve's hysteresis; a thermal
+            // floor above it is a forced target (no hysteresis temp) and overrides.
+            fanCurveController.setTargetPercent(
+                targetPercent,
+                hysteresisTempC = if (targetPercent == wishedPercent) sm.roundToInt() else null,
+            )
         } else {
             fanCurveController.curve = effectiveCurve
             fanCurveController.setTarget(sm.roundToInt())

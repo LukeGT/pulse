@@ -57,7 +57,7 @@ class FanCurveControllerTest {
         val w = mutableListOf<Int>()
         val c = FanCurveController(writeDuty = { w += it }, readRpm = { null }).apply {
             period = 50000; slewPerSecond = 20
-            curve = FanCurve(listOf(FanCurvePoint(30, 5))) // clamps to the 20% floor
+            curve = FanCurve(listOf(FanCurvePoint(30, 20))) // the vendor floor
         }
         c.setTarget(30)
         c.slew(1000)
@@ -75,15 +75,16 @@ class FanCurveControllerTest {
         assertEquals(50000, w.last())
     }
 
-    @Test fun `never writes below the 20 percent floor for a low curve`() {
+    @Test fun `with the off setting a target inside the dead zone is held at the spin-up duty`() {
         val w = mutableListOf<Int>()
-        val c = FanCurveController(writeDuty = { w += it }, readRpm = { null }).apply {
-            period = 50000; slewPerSecond = 20
-            curve = FanCurve(listOf(FanCurvePoint(30, 5))) // below floor → clamps to 20%
+        val c = FanCurveController(writeDuty = { w += it }, readRpm = { null }, writePower = {}).apply {
+            period = 50000; slewPerSecond = 20; allowOff = true
+            curve = FanCurve(listOf(FanCurvePoint(30, 5)))
         }
         c.setTarget(30)
-        c.slew(1000)
-        assertEquals(10000, w.last()) // 20% of 50000
+        repeat(3) { c.slew(1000) }
+        assertEquals(20, c.appliedPercent)
+        assertEquals(10000, w.last())
     }
 
     @Test fun `a higher slew rate reaches the target in fewer passes`() {
@@ -164,5 +165,128 @@ class FanCurveControllerTest {
 
     @Test fun `rpm reads back from the injected reader`() {
         assertEquals(4800, controller(mutableListOf()).rpm())
+    }
+
+    // --- 0 % = OFF (duty 0 + power state 0) with hysteresis ---
+
+    private class Log { val ev = mutableListOf<String>() }
+
+    private fun offController(log: Log) =
+        FanCurveController(writeDuty = { log.ev += "duty$it" }, readRpm = { null }, writePower = { log.ev += if (it) "on" else "off" }).apply {
+            period = 50000
+            allowOff = true
+            curve = FanCurve(listOf(FanCurvePoint(30, 0), FanCurvePoint(40, 0), FanCurvePoint(50, 30), FanCurvePoint(90, 100)))
+            slewPerSecond = 100
+        }
+
+    @Test fun `target 0 writes duty 0 then power off, and turning back on powers first then writes duty`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000)
+        assertEquals(listOf("duty0", "off"), l.ev)
+        l.ev.clear()
+        c.setTarget(70); c.slew(1000)
+        assertEquals("power on before the duty", "on", l.ev.first())
+        assertTrue(l.ev[1].startsWith("duty") && l.ev[1] != "duty0")
+    }
+
+    @Test fun `an off fan re-asserts the power state and duty when the vendor moves them`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000); l.ev.clear()
+        c.slew(500); assertTrue("no churn while steady", l.ev.isEmpty())
+        c.slew(2000); assertEquals(listOf("off"), l.ev) // periodic state re-assert
+        l.ev.clear()
+        assertTrue(c.reconcileActualDuty(10000)) // vendor re-pinned the duty
+        c.reassertCurrentDuty()
+        assertEquals(listOf("duty0", "off"), l.ev)
+    }
+
+    @Test fun `once off it stays off until the curve wants more at 3C above the switch-off temp`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(40); c.slew(1000)  // off, switched off at 40
+        c.setTarget(42); c.slew(1000)  // curve already > 0 here but inside the band
+        assertEquals(0, c.appliedPercent)
+        c.setTarget(43); c.slew(1000)
+        assertTrue(c.appliedPercent > 0)
+    }
+
+    @Test fun `the thermal override beats off`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000)
+        c.setTarget(FanCurve.THERMAL_OVERRIDE_C); c.slew(1000)
+        assertEquals(100, c.appliedPercent)
+        assertEquals("on", l.ev.first { it == "on" })
+    }
+
+    @Test fun `a thermal floor target beats off`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000)
+        c.setTargetPercent(45); c.slew(1000)
+        assertTrue(c.appliedPercent > 0)
+    }
+
+    @Test fun `reset powers an off fan back on`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000); l.ev.clear()
+        c.reset()
+        assertEquals(listOf("on"), l.ev)
+    }
+
+    @Test fun `hold target mode can go off with the same hysteresis, and a forced floor overrides`() {
+        val l = Log(); val c = offController(l)
+        c.setTargetPercent(0, hysteresisTempC = 40); c.slew(1000)
+        assertEquals(0, c.appliedPercent)
+        c.setTargetPercent(10, hysteresisTempC = 42); c.slew(1000)
+        assertEquals("inside the 3C band", 0, c.appliedPercent)
+        c.setTargetPercent(10, hysteresisTempC = 43); c.slew(1000)
+        assertTrue(c.appliedPercent > 0)
+        c.setTargetPercent(0, hysteresisTempC = 50); c.slew(1000)
+        c.setTargetPercent(45); c.slew(1000) // thermal floor: no hysteresis temp
+        assertTrue(c.appliedPercent >= 45)
+    }
+
+    // --- setting OFF (default): exactly the 20 % floor ---
+
+    @Test fun `without the off setting a curve of 0 is clamped to the 20 percent floor and never powers off`() {
+        val l = Log()
+        val c = FanCurveController(writeDuty = { l.ev += "duty$it" }, readRpm = { null }, writePower = { l.ev += "power$it" }).apply {
+            period = 50000; slewPerSecond = 100
+            curve = FanCurve(listOf(FanCurvePoint(30, 0), FanCurvePoint(90, 100)))
+        }
+        c.setTarget(30); repeat(3) { c.slew(1000) }
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("duty10000"), l.ev)
+        c.setTargetPercent(0); c.slew(1000)
+        assertEquals(20, c.appliedPercent)
+    }
+
+    @Test fun `switching the setting off while the fan is off powers it on and clamps to the floor at once`() {
+        val l = Log(); val c = offController(l)
+        c.setTarget(35); c.slew(1000); l.ev.clear()
+        c.allowOff = false
+        c.slew(1000)
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("on", "duty10000"), l.ev)
+    }
+
+    @Test fun `powering on from off jumps straight to the spin-up duty`() {
+        val l = Log(); val c = offController(l).apply { slewPerSecond = 10 }
+        c.setTarget(35); c.slew(1000); l.ev.clear()
+        c.setTarget(70); c.slew(1000) // 10 %/s would crawl 0 -> 10; it must land on 20
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("on", "duty10000"), l.ev)
+    }
+
+    @Test fun `ramping down to a target of 0 goes straight to off once below the spin-up duty`() {
+        val l = Log(); val c = offController(l).apply { slewPerSecond = 10 }
+        c.setTarget(70); repeat(3) { c.slew(1000) }
+        assertTrue(c.appliedPercent >= 20)
+        c.setTarget(35)
+        var passes = 0
+        while (c.appliedPercent != 0 && passes++ < 20) {
+            c.slew(1000)
+            assertTrue("never sits in the dead zone", c.appliedPercent == 0 || c.appliedPercent >= 20)
+        }
+        assertEquals(0, c.appliedPercent)
+        assertEquals("off", l.ev.last())
     }
 }
