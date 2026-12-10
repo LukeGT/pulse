@@ -16,6 +16,7 @@ import com.kei.pulse.data.FanController
 import com.kei.pulse.data.FanCurveController
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.FanCalibration
+import com.kei.pulse.model.FanSweep
 import com.kei.pulse.model.FanCalibrationSample
 import kotlinx.coroutines.delay
 import com.kei.pulse.data.PerAppConfigStorage
@@ -954,14 +955,16 @@ class TunerViewModel(
         // Read the device's idle temp first so the curve's quiet anchor sits at this unit's real resting temp.
         val idleTemp = readTelemetry().let { maxOf(it.cpuTempC ?: 0, it.gpuTempC ?: 0) }.takeIf { it > 0 }
         val period = FanCurveController.readPeriodFromDevice() ?: FanCurveController.DEFAULT_PERIOD
-        val samples = mutableListOf<FanCalibrationSample>()
         FanCurveController.externalControlActive = true
-        try {
-            for (pct in FAN_CALIBRATION_STEPS) {
-                FanCurveController.writeDutyToDevice(FanCurve.percentToDuty(pct, period))
-                delay(FAN_CALIBRATION_SETTLE_MS)
-                samples += FanCalibrationSample(pct, FanCurveController.readRpmFromDevice() ?: 0)
-            }
+        val samples = try {
+            FanSweep.run(
+                steps = FAN_CALIBRATION_STEPS,
+                period = period,
+                powerOn = { FanCurveController.writePowerToDevice(true) }, // "Allow fan to turn off" may have left it at 0
+                writeDuty = FanCurveController::writeDutyToDevice,
+                settle = { delay(FAN_CALIBRATION_SETTLE_MS) },
+                readRpm = FanCurveController::readRpmFromDevice,
+            )
         } finally {
             FanCurveController.externalControlActive = false
         }
