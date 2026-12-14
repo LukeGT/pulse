@@ -183,11 +183,13 @@ object ShotScreens {
         bias = -20,
         smartEnabled = hold,
         targetTempC = 70,
+        allowOff = false,
         calibrating = false,
         onCurveChange = {},
         onResponseStepChange = {},
         onBiasChange = {},
         onSmartToggle = {},
+        onAllowOffChange = {},
         onTargetTempChange = {},
         onAutocalibrate = {},
     )
