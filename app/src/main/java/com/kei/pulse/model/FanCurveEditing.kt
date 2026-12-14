@@ -17,12 +17,18 @@ object FanCurveEditing {
     const val MIN_POINTS = 2
     const val MAX_POINTS = 10
 
-    fun movePoint(points: List<FanCurvePoint>, index: Int, newTempC: Int, newPercent: Int): List<FanCurvePoint> {
+    fun movePoint(
+        points: List<FanCurvePoint>,
+        index: Int,
+        newTempC: Int,
+        newPercent: Int,
+        floor: Int = FanCurve.MIN_PERCENT,
+    ): List<FanCurvePoint> {
         if (index !in points.indices) return points
         val lo = if (index > 0) points[index - 1].tempC + MIN_GAP_C else FanGraphGeometry.TEMP_MIN_C
         val hi = if (index < points.lastIndex) points[index + 1].tempC - MIN_GAP_C else FanGraphGeometry.TEMP_MAX_C
         val temp = newTempC.coerceIn(lo, hi)
-        val pct = newPercent.coerceIn(FanCurve.MIN_PERCENT, 100)
+        val pct = newPercent.coerceIn(floor, 100)
         return points.toMutableList().also { it[index] = FanCurvePoint(temp, pct) }
     }
 
@@ -37,18 +43,24 @@ object FanCurveEditing {
         newTempC: Int,
         newEffectivePercent: Int,
         bias: Int,
-    ): List<FanCurvePoint> = movePoint(points, index, newTempC, newEffectivePercent - bias)
+        floor: Int = FanCurve.MIN_PERCENT,
+    ): List<FanCurvePoint> = movePoint(points, index, newTempC, newEffectivePercent - bias, floor)
 
     /**
      * Add a knee at [tempC]/[percent] (clamped to the axis + safe floor), keeping the list temperature-sorted.
      * Rejected (returns the list unchanged) if it would land within [ADD_MIN_GAP_C] of an existing knee or push
      * past [MAX_POINTS] — so a stray tap can't cram points or explode the curve.
      */
-    fun addPoint(points: List<FanCurvePoint>, tempC: Int, percent: Int): List<FanCurvePoint> {
+    fun addPoint(
+        points: List<FanCurvePoint>,
+        tempC: Int,
+        percent: Int,
+        floor: Int = FanCurve.MIN_PERCENT,
+    ): List<FanCurvePoint> {
         if (points.size >= MAX_POINTS) return points
         val t = tempC.coerceIn(FanGraphGeometry.TEMP_MIN_C, FanGraphGeometry.TEMP_MAX_C)
         if (points.any { kotlin.math.abs(it.tempC - t) < ADD_MIN_GAP_C }) return points
-        val p = percent.coerceIn(FanCurve.MIN_PERCENT, 100)
+        val p = percent.coerceIn(floor, 100)
         return (points + FanCurvePoint(t, p)).sortedBy { it.tempC }
     }
 

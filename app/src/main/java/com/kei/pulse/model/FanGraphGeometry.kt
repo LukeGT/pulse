@@ -20,11 +20,11 @@ object FanGraphGeometry {
     }
 
     /** normalized (x, y) → (tempC, percent), clamped to the axis range and the safe fan floor. */
-    fun fromNorm(x: Float, y: Float): FanCurvePoint {
+    fun fromNorm(x: Float, y: Float, floor: Int = FanCurve.MIN_PERCENT): FanCurvePoint {
         val temp = (TEMP_MIN_C + x.coerceIn(0f, 1f) * (TEMP_MAX_C - TEMP_MIN_C))
             .roundToInt().coerceIn(TEMP_MIN_C, TEMP_MAX_C)
         val pct = ((1f - y.coerceIn(0f, 1f)) * 100f)
-            .roundToInt().coerceIn(FanCurve.MIN_PERCENT, 100)
+            .roundToInt().coerceIn(floor, 100)
         return FanCurvePoint(temp, pct)
     }
 }

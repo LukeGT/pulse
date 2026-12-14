@@ -61,4 +61,14 @@ class FanTempControllerTest {
         c.reset()
         assertEquals(20, c.update(78, 78, 1.0)) // as if fresh
     }
+
+    @Test fun `with allow-off a cool chip gets 0 and the default still idles at the floor`() {
+        assertEquals(0, controller().update(60, 78, 1.0, allowOff = true))
+        assertEquals(20, controller().update(60, 78, 1.0))
+    }
+
+    @Test fun `with allow-off output below the spin-up floor counts as off`() {
+        assertEquals(0, controller().update(79, 78, 1.0, allowOff = true)) // ~4% + integral, far below 20
+        assertTrue(controller().update(85, 78, 1.0, allowOff = true) >= 20)
+    }
 }

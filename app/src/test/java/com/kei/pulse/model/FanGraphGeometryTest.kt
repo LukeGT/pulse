@@ -116,4 +116,9 @@ class FanGraphGeometryTest {
         val two = listOf(FanCurvePoint(30, 40), FanCurvePoint(90, 100))
         assertEquals(two, FanCurveEditing.removePoint(two, index = 0))
     }
+
+    @Test fun `fromNorm clamps to the given floor, 20 by default`() {
+        assertEquals(20, FanGraphGeometry.fromNorm(0.5f, 1f).percent)
+        assertEquals(0, FanGraphGeometry.fromNorm(0.5f, 1f, floor = 0).percent)
+    }
 }

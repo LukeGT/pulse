@@ -27,14 +27,17 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
 
     private var integral: Double = 0.0
 
-    /** Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call. */
-    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double): Int {
+    /**
+     * Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call.
+     * With [allowOff] the output may drop to 0 (off); anything below the spin-up [minSpinPercent] counts as off.
+     */
+    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double, allowOff: Boolean = false): Int {
         if (currentTempC >= FanCurve.THERMAL_OVERRIDE_C) {
             integral = 0.0 // safety override: full fan, and don't carry stale integral out of the trip
             return 100
         }
         val error = (currentTempC - targetTempC).toDouble()
-        val floor = minSpinPercent.toDouble()
+        val floor = if (allowOff) FanCurve.OFF_PERCENT.toDouble() else minSpinPercent.toDouble()
         // Conditional integration (anti-windup): provisionally integrate, but only keep it if doing so doesn't
         // push further into a saturated rail.
         val candidateIntegral = integral + error * dtSec
@@ -44,7 +47,8 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
         if (!saturatingHigh && !saturatingLow) integral = candidateIntegral
 
         val out = floor + kp * error + ki * integral
-        return out.roundToInt().coerceIn(minSpinPercent, 100)
+        val percent = out.roundToInt().coerceIn(floor.toInt(), 100)
+        return if (percent < minSpinPercent) FanCurve.OFF_PERCENT else percent
     }
 
     /** Forget the integral state (e.g. a new session, or the fan was handed back to the vendor). */
