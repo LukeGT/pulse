@@ -226,8 +226,8 @@ private fun ColumnScope.TargetHeadroom(editor: FanCurveEditorBindings) {
     val s = LocalPulseStyle.current
     var target by remember { mutableFloatStateOf(editor.targetHeadroom) }
     LaunchedEffect(editor.targetHeadroom) { target = editor.targetHeadroom }
-    SectionTitle("Target headroom")
-    Text("%.2f".format(target), style = numStyle(40.sp, s.accentBright))
+    SectionTitle("Target thermal load")
+    Text("${ThermalHeadroomSampler.loadPercent(target)} %", style = numStyle(40.sp, s.accentBright))
     PSlider(
         value = target,
         onValueChange = { target = it },
@@ -237,8 +237,8 @@ private fun ColumnScope.TargetHeadroom(editor: FanCurveEditorBindings) {
     )
     EndLabels("Cooler · louder", "Quieter · warmer")
     Text(
-        "1.00 is where Android starts severe throttling. The fan keeps the device below that line. If this device " +
-            "reports no headroom, the fan holds the temperature below instead.",
+        "100 % is where Android starts severe throttling. The fan keeps the device below that line. If this " +
+            "device doesn't report thermal load, the fan holds the temperature below instead.",
         style = metaStyle(12.5.sp),
     )
 }
@@ -284,7 +284,7 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
     }
     if (editor.smartEnabled) {
         PSegmented(
-            options = listOf(Seg("Temperature"), Seg("Thermal headroom")),
+            options = listOf(Seg("Temperature"), Seg("Thermal load")),
             selected = if (editor.holdHeadroom) 1 else 0,
             onSelect = { editor.onHoldHeadroomChange(it == 1) },
             fill = true,

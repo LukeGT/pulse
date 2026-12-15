@@ -32,6 +32,9 @@ class ThermalHeadroomSampler(private val read: (forecastSeconds: Int) -> Float) 
         const val TARGET_MIN = 0.6f
         const val TARGET_MAX = 1.5f
 
+        /** The displayed "thermal load": headroom as a whole percent, 100 = Android's severe line. */
+        fun loadPercent(headroom: Float): Int = Math.round(headroom * 100f)
+
         /** Dashboard colour position (0 calm .. 1 hot): 1.0 (SEVERE) is the midpoint, 1.4 and up is red. */
         fun meterFraction(headroom: Float): Float = ((headroom - 0.6f) / 0.8f).coerceIn(0f, 1f)
     }

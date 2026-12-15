@@ -43,6 +43,7 @@ import com.kei.pulse.model.AutoTdpBias
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.PerAppConfig
 import com.kei.pulse.model.PowerTier
+import com.kei.pulse.model.ThermalHeadroomSampler
 import kotlinx.coroutines.delay
 
 @Composable
@@ -275,7 +276,7 @@ fun TelemetryHud(
                 TelemetryMetric("CPU TEMP", snap.cpuTempC?.toString(), "°C", tempColor(snap.cpuTempC, muted), Modifier.weight(1f))
                 TelemetryMetric("GPU TEMP", snap.gpuTempC?.toString(), "°C", tempColor(snap.gpuTempC, muted), Modifier.weight(1f))
                 TelemetryMetric(
-                    "HEADROOM", snap.thermalHeadroom?.let { "%.2f".format(java.util.Locale.US, it) }, "",
+                    "THERMAL LOAD", snap.thermalHeadroom?.let { ThermalHeadroomSampler.loadPercent(it).toString() }, "%",
                     headroomColor(snap.thermalHeadroom, muted), Modifier.weight(1f),
                 )
                 TelemetryMetric("DRAW", drawValue, drawUnit, drawColor(snap.batteryDrawW, snap.batteryDrawMa, estimatedPeakW, snap.isDischarging, muted), Modifier.weight(1f))

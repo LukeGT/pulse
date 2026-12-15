@@ -53,6 +53,7 @@ import com.kei.pulse.model.CpuPolicyInfo
 import com.kei.pulse.model.PerAppConfig
 import com.kei.pulse.model.PowerTier
 import com.kei.pulse.model.RgbMode
+import com.kei.pulse.model.ThermalHeadroomSampler
 import com.kei.pulse.ui.headroomColor
 import com.kei.pulse.ui.theme.LocalPulseStyle
 import com.kei.pulse.ui.v2.pulseFocusRing
@@ -188,7 +189,10 @@ fun LiveHeroCard(
                     BigMetric(draw?.let(::fmt1) ?: "—", "W", if (snap.isDischarging) "draw" else "charging")
                     BigMetric(snap.cpuTempC?.toString() ?: "—", "°C", "CPU · GPU ${snap.gpuTempC?.let { "$it °C" } ?: "—"}")
                     snap.thermalHeadroom?.let {
-                        BigMetric("%.2f".format(java.util.Locale.US, it), "", "HEADROOM", valueColor = headroomColor(it, Color.Unspecified))
+                        BigMetric(
+                            ThermalHeadroomSampler.loadPercent(it).toString(), "%", "thermal load",
+                            valueColor = headroomColor(it, Color.Unspecified),
+                        )
                     }
                 }
             }

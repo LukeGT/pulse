@@ -42,4 +42,9 @@ class ThermalHeadroomSamplerTest {
         assertEquals(0.5f, ThermalHeadroomSampler.meterFraction(1.0f), 1e-6f)
         assertEquals(1f, ThermalHeadroomSampler.meterFraction(1.6f), 0f)
     }
+
+    @Test fun `thermal load is the headroom as a whole percent`() {
+        assertEquals(94, ThermalHeadroomSampler.loadPercent(0.94f))
+        assertEquals(120, ThermalHeadroomSampler.loadPercent(1.2f))
+    }
 }
