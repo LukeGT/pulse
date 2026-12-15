@@ -184,6 +184,7 @@ object ShotScreens {
         smartEnabled = hold,
         targetTempC = 70,
         allowOff = false,
+        thermalFloorStatus = 3,
         calibrating = false,
         onCurveChange = {},
         onResponseStepChange = {},
@@ -191,6 +192,7 @@ object ShotScreens {
         onSmartToggle = {},
         onAllowOffChange = {},
         onTargetTempChange = {},
+        onThermalFloorStatusChange = {},
         onAutocalibrate = {},
     )
 

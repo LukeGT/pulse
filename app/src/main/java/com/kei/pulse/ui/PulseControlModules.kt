@@ -154,6 +154,7 @@ data class FanCurveEditorBindings(
     val smartEnabled: Boolean,      // closed-loop temp-target mode (vs the manual curve)
     val targetTempC: Int,           // Smart-mode target SoC temperature
     val allowOff: Boolean,          // "Allow fan to turn off (0%)": the editor floor is 0 instead of 20
+    val thermalFloorStatus: Int,    // Android thermal status (SEVERE/CRITICAL) from which the fan floor applies
     val calibrating: Boolean,
     val onCurveChange: (FanCurve) -> Unit,
     val onResponseStepChange: (Int) -> Unit,
@@ -161,6 +162,7 @@ data class FanCurveEditorBindings(
     val onSmartToggle: (Boolean) -> Unit,
     val onAllowOffChange: (Boolean) -> Unit,
     val onTargetTempChange: (Int) -> Unit,
+    val onThermalFloorStatusChange: (Int) -> Unit,
     val onAutocalibrate: () -> Unit,
 )
 

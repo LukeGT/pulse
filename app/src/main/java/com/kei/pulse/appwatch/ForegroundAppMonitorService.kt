@@ -2140,12 +2140,12 @@ class ForegroundAppMonitorService : Service() {
         }
         // GitHub #27: when ANDROID says the device is hot, the fan may not sit below a floor — however cool the
         // CPU/GPU sensors this loop regulates on read. Raising the wish also engages Custom past the idle gate.
-        val thermalFloor = com.kei.pulse.model.ThermalFanFloor.floorFor(thermalStatus)
+        val thermalFloor = com.kei.pulse.model.ThermalFanFloor.floorFor(thermalStatus, settings.thermalFanFloorStatus)
         if (thermalFloor != lastThermalFloor) {
             lastThermalFloor = thermalFloor
             com.kei.pulse.data.PulseLog.i("PulseFan", "thermal-floor status=$thermalStatus floor=$thermalFloor% wish=$wishedPercent%")
         }
-        val targetPercent = com.kei.pulse.model.ThermalFanFloor.apply(wishedPercent, thermalStatus)
+        val targetPercent = com.kei.pulse.model.ThermalFanFloor.apply(wishedPercent, thermalStatus, settings.thermalFanFloorStatus)
 
         // IDLE-ON-SMART (global Custom fan only — NOT during AutoTDP, where the chip is under game load and the
         // fan↔clock cascade wants the fan ready). In manual passthrough (fan_mode=6) the vendor stops

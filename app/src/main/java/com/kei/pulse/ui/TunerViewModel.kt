@@ -904,6 +904,11 @@ class TunerViewModel(
         }
     }
 
+    /** Persist the Android thermal status from which the fan floor applies (the service reads it live). */
+    fun setThermalFanFloorStatus(status: Int) {
+        viewModelScope.launch { settingsStorage.persistThermalFanFloorStatus(status) }
+    }
+
     /** Persist the Smart-mode target SoC temperature (°C) the controller holds. */
     fun setFanTargetTemp(tempC: Int, onSaved: () -> Unit = {}) {
         viewModelScope.launch {

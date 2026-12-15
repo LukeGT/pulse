@@ -373,6 +373,7 @@ class MainActivity : ComponentActivity() {
                                     smartEnabled = settings.fanSmartEnabled,
                                     targetTempC = settings.fanTargetTempC,
                                     allowOff = settings.allowFanOff,
+                                    thermalFloorStatus = settings.thermalFanFloorStatus,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
@@ -380,6 +381,7 @@ class MainActivity : ComponentActivity() {
                                     onSmartToggle = ::onFanSmartToggled,
                                     onAllowOffChange = viewModel::setAllowFanOff,
                                     onTargetTempChange = ::onFanTargetTempChanged,
+                                    onThermalFloorStatusChange = viewModel::setThermalFanFloorStatus,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )
                             } else {
