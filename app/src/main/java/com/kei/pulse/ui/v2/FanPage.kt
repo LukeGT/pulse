@@ -60,6 +60,7 @@ import com.kei.pulse.model.FanCurvePoint
 import com.kei.pulse.model.FanGraphGeometry
 import com.kei.pulse.model.FanTempController
 import com.kei.pulse.model.ThermalFanFloor
+import com.kei.pulse.model.ThermalHeadroomSampler
 import com.kei.pulse.ui.FanCurveEditorBindings
 import com.kei.pulse.ui.theme.LocalPulseStyle
 import kotlin.math.hypot
@@ -191,7 +192,7 @@ private fun CustomFan(editor: FanCurveEditorBindings, liveTempC: Int?, liveDutyP
         val wide = maxWidth >= 640.dp
         val main: @Composable ColumnScope.() -> Unit = {
             if (editor.smartEnabled) {
-                TargetTemp(editor)
+                if (editor.holdHeadroom) TargetHeadroom(editor) else TargetTemp(editor)
             } else {
                 SectionTitle("Curve")
                 FanCurveGraph(pointsState, biasState, FanCurve.floorFor(editor.allowOff), editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))
@@ -218,6 +219,29 @@ private fun CustomFan(editor: FanCurveEditorBindings, liveTempC: Int?, liveDutyP
             }
         }
     }
+}
+
+/** Hold-headroom variant: Android's own thermal headroom, where 1.0 is the line it calls severe throttling. */
+@Composable
+private fun ColumnScope.TargetHeadroom(editor: FanCurveEditorBindings) {
+    val s = LocalPulseStyle.current
+    var target by remember { mutableFloatStateOf(editor.targetHeadroom) }
+    LaunchedEffect(editor.targetHeadroom) { target = editor.targetHeadroom }
+    SectionTitle("Target thermal load")
+    Text("${ThermalHeadroomSampler.loadPercent(target)} %", style = numStyle(40.sp, s.accentBright))
+    PSlider(
+        value = target,
+        onValueChange = { target = it },
+        onValueChangeFinished = { editor.onTargetHeadroomChange((target * 20).roundToInt() / 20f) },
+        valueRange = ThermalHeadroomSampler.TARGET_MIN..ThermalHeadroomSampler.TARGET_MAX,
+        modifier = Modifier.pulseFocusRing(RoundedCornerShape(50)),
+    )
+    EndLabels("Cooler · louder", "Quieter · warmer")
+    Text(
+        "100 % is where Android starts severe throttling. The fan keeps the device below that line. If this " +
+            "device doesn't report thermal load, the fan holds the temperature below instead.",
+        style = metaStyle(12.5.sp),
+    )
 }
 
 /** Hold-target mode: the temperature the fan holds, with the least speed it can. */
@@ -258,6 +282,14 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
         }
         Spacer(Modifier.width(12.dp))
         PulseSwitch(checked = editor.smartEnabled, onCheckedChange = editor.onSmartToggle)
+    }
+    if (editor.smartEnabled) {
+        PSegmented(
+            options = listOf(Seg("Temperature"), Seg("Thermal load")),
+            selected = if (editor.holdHeadroom) 1 else 0,
+            onSelect = { editor.onHoldHeadroomChange(it == 1) },
+            fill = true,
+        )
     }
     // GitHub #27 asked which sensor this follows. Say it, and say what overrides it.
     Text(

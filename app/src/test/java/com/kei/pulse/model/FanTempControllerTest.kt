@@ -84,4 +84,22 @@ class FanTempControllerTest {
         repeat(60) { c.update(77, 78, 1.0, allowOff = true) } // still off, integral drains to 0
         assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
     }
+
+    @Test fun `headroom hold idles at the floor below target and speeds up above it`() {
+        assertEquals(20, controller().updateHeadroom(0.7, 1.0, currentTempC = 55, dtSec = 1.0))
+        val over = controller().updateHeadroom(1.2, 1.0, currentTempC = 55, dtSec = 1.0)
+        assertTrue("over target must run harder, was $over", over > 40)
+        assertTrue(controller().updateHeadroom(1.4, 1.0, 55, 1.0) > over)
+    }
+
+    @Test fun `headroom hold keeps the 90 C override`() {
+        assertEquals(100, controller().updateHeadroom(0.2, 1.0, currentTempC = 90, dtSec = 1.0))
+    }
+
+    @Test fun `headroom hold is off under target and starts as soon as it passes it`() {
+        val c = controller()
+        assertEquals(0, c.updateHeadroom(0.88, 0.9, 55, 1.0, allowOff = true))
+        assertEquals(24, c.updateHeadroom(0.94, 0.9, 55, 1.0, allowOff = true))
+        assertEquals(20, controller().updateHeadroom(0.5, 1.0, 55, 1.0))
+    }
 }

@@ -195,6 +195,9 @@ data class AppSettings(
     val fanTargetTempC: Int = FanTempController.DEFAULT_TARGET_C,
     // Android thermal status (SEVERE or CRITICAL) from which [ThermalFanFloor] raises the fan; see GitHub #27.
     val thermalFanFloorStatus: Int = ThermalFanFloor.STATUS_SEVERE,
+    // Hold variant: follow Android's thermal headroom (1.0 = SEVERE) instead of the CPU/GPU temperature.
+    val fanHoldHeadroom: Boolean = false,
+    val fanTargetHeadroom: Float = ThermalHeadroomSampler.TARGET_DEFAULT,
     // RGB joystick LED. Inert where the vendor joystick-LED key isn't present. BATTERY/HEAT are automatic;
     // MANUAL is per-stick: each stick's color (ARGB, stored at full value) + brightness (0..1, baked in at apply).
     val rgbMode: RgbMode = RgbMode.OFF,

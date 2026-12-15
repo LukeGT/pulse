@@ -15,6 +15,7 @@ import com.kei.pulse.model.CustomTuning
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.FanTempController
 import com.kei.pulse.model.ThermalFanFloor
+import com.kei.pulse.model.ThermalHeadroomSampler
 import com.kei.pulse.model.OverlayElement
 import com.kei.pulse.model.OverlayPreset
 import com.kei.pulse.model.OverlayScale
@@ -113,6 +114,8 @@ class SettingsStorage(private val context: Context) {
     private val fanSmartKey = booleanPreferencesKey("fan_smart_enabled")
     private val thermalFanFloorStatusKey = intPreferencesKey("thermal_fan_floor_status")
     private val fanTargetTempKey = intPreferencesKey("fan_target_temp")
+    private val fanHoldHeadroomKey = booleanPreferencesKey("fan_hold_headroom")
+    private val fanTargetHeadroomKey = floatPreferencesKey("fan_target_headroom")
     private val rgbModeKey = stringPreferencesKey("rgb_mode")
     private val rgbManualTargetKey = stringPreferencesKey("rgb_manual_target")
     private val rgbManualLeftColorKey = intPreferencesKey("rgb_manual_left_color")
@@ -191,6 +194,8 @@ class SettingsStorage(private val context: Context) {
             fanSmartEnabled = preferences[fanSmartKey] ?: true,
             fanTargetTempC = preferences[fanTargetTempKey] ?: FanTempController.DEFAULT_TARGET_C,
             thermalFanFloorStatus = preferences[thermalFanFloorStatusKey] ?: ThermalFanFloor.STATUS_SEVERE,
+            fanHoldHeadroom = preferences[fanHoldHeadroomKey] ?: false,
+            fanTargetHeadroom = preferences[fanTargetHeadroomKey] ?: ThermalHeadroomSampler.TARGET_DEFAULT,
         )
     }
 
@@ -304,6 +309,19 @@ class SettingsStorage(private val context: Context) {
         context.settingsDataStore.edit { preferences ->
             preferences[thermalFanFloorStatusKey] =
                 status.coerceIn(ThermalFanFloor.STATUS_SEVERE, ThermalFanFloor.STATUS_CRITICAL)
+        }
+    }
+
+    /** Persist the Hold variant: follow Android's thermal headroom instead of the temperature. */
+    suspend fun persistFanHoldHeadroom(enabled: Boolean) {
+        context.settingsDataStore.edit { preferences -> preferences[fanHoldHeadroomKey] = enabled }
+    }
+
+    /** Persist the Hold-headroom target (1.0 = Android's SEVERE line), clamped to the selectable band. */
+    suspend fun persistFanTargetHeadroom(target: Float) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[fanTargetHeadroomKey] =
+                target.coerceIn(ThermalHeadroomSampler.TARGET_MIN, ThermalHeadroomSampler.TARGET_MAX)
         }
     }
 

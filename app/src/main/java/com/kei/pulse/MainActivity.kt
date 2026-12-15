@@ -200,7 +200,10 @@ class MainActivity : ComponentActivity() {
                     // One frame for the three pages (the rail keeps focus and its battery across page changes),
                     // and one telemetry poll for the rail battery and the Tune page.
                     val batteryWh = viewModel.perAppBatteryWh.collectAsStateWithLifecycle().value
-                    val live = com.kei.pulse.ui.v2.rememberLiveTelemetry(viewModel::readTelemetry, batteryWh)
+                    val readTelemetry: suspend () -> com.kei.pulse.data.TelemetrySnapshot = {
+                        viewModel.readTelemetry().copy(thermalHeadroom = com.kei.pulse.data.ThermalHeadroomSource.sample(this@MainActivity))
+                    }
+                    val live = com.kei.pulse.ui.v2.rememberLiveTelemetry(readTelemetry, batteryWh)
                     CompositionLocalProvider(LocalThermalHeat provides heatForTier(activeTier)) {
                     com.kei.pulse.ui.v2.PulsePages(
                         selected = currentDest,
@@ -374,6 +377,8 @@ class MainActivity : ComponentActivity() {
                                     targetTempC = settings.fanTargetTempC,
                                     allowOff = settings.allowFanOff,
                                     thermalFloorStatus = settings.thermalFanFloorStatus,
+                                    holdHeadroom = settings.fanHoldHeadroom,
+                                    targetHeadroom = settings.fanTargetHeadroom,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
@@ -382,6 +387,8 @@ class MainActivity : ComponentActivity() {
                                     onAllowOffChange = viewModel::setAllowFanOff,
                                     onTargetTempChange = ::onFanTargetTempChanged,
                                     onThermalFloorStatusChange = viewModel::setThermalFanFloorStatus,
+                                    onHoldHeadroomChange = viewModel::setFanHoldHeadroom,
+                                    onTargetHeadroomChange = viewModel::setFanTargetHeadroom,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )
                             } else {
@@ -407,7 +414,7 @@ class MainActivity : ComponentActivity() {
                             onSelectGpuFloor = viewModel::setGpuFloorPercent,
                             cpuFloorPercent = cpuFloorPercent,
                             onSelectCpuFloor = viewModel::setCpuFloorPercent,
-                            readTelemetry = viewModel::readTelemetry,
+                            readTelemetry = readTelemetry,
                             powerTargetEnabled = powerTargetEnabled,
                             powerTargetPercent = powerTargetPercent,
                             onPowerTargetEnabledChange = viewModel::setPowerTargetEnabled,

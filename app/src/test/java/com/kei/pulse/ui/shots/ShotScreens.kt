@@ -185,6 +185,8 @@ object ShotScreens {
         targetTempC = 70,
         allowOff = false,
         thermalFloorStatus = 3,
+        holdHeadroom = false,
+        targetHeadroom = 1f,
         calibrating = false,
         onCurveChange = {},
         onResponseStepChange = {},
@@ -193,6 +195,8 @@ object ShotScreens {
         onAllowOffChange = {},
         onTargetTempChange = {},
         onThermalFloorStatusChange = {},
+        onHoldHeadroomChange = {},
+        onTargetHeadroomChange = {},
         onAutocalibrate = {},
     )
 
