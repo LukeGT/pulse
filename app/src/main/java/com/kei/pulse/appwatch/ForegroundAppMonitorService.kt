@@ -53,6 +53,7 @@ import com.kei.pulse.model.PerAppRestoreState
 import com.kei.pulse.model.PowerTier
 import com.kei.pulse.model.ProfileStateResolver
 import com.kei.pulse.model.RgbMode
+import com.kei.pulse.model.ThermalHeadroomSampler
 import com.kei.pulse.model.TilePlan
 import com.kei.pulse.overlay.AutoTdpReadout
 import com.kei.pulse.overlay.ClusterReadout
@@ -103,6 +104,12 @@ class ForegroundAppMonitorService : Service() {
     // unless a live agent owns it (master plan 1.4).
     private val fanCurveController = FanCurveController(writeDuty = { duty -> writeFanDuty(duty) })
     private val fanTempController = FanTempController() // closed-loop temp-target PI (Smart Custom-fan mode)
+
+    /** Android's thermal headroom for the "Hold thermal headroom" fan variant (rate-limited, NaN-safe). */
+    private val headroomSampler = ThermalHeadroomSampler { seconds ->
+        getSystemService<android.os.PowerManager>()?.getThermalHeadroom(seconds) ?: Float.NaN
+    }
+    private var holdUsedHeadroom = false
 
     /** The root fan agent (master plan 1.4) — the 120 ms duty check without a root call per check. */
     private val fanAgent by lazy { com.kei.pulse.data.FanAgentRunner(rootScriptsDir, android.os.Process.myPid()) }
@@ -2130,7 +2137,28 @@ class ForegroundAppMonitorService : Service() {
             val targetC = if (autoTdpPackage != null)
                 AutoTuneController.autoTdpFanTargetC(settings.fanTargetTempC, autoTune.thermalCeilingC())
             else settings.fanTargetTempC
-            fanTempController.update(sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0)
+            // "Hold thermal headroom" follows Android's own headroom (1.0 = SEVERE); no reading → the temperature.
+            val headroom = if (settings.fanHoldHeadroom && autoTdpPackage == null) {
+                headroomSampler.sample(android.os.SystemClock.elapsedRealtime())
+            } else null
+            if ((headroom != null) != holdUsedHeadroom) {
+                holdUsedHeadroom = headroom != null
+                fanTempController.reset() // the integral belongs to the other signal
+                if (settings.fanHoldHeadroom) {
+                    val state = if (headroom != null) "on" else "unavailable, using temperature"
+                    com.kei.pulse.data.PulseLog.i("PulseFan", "hold headroom $state")
+                }
+            }
+            if (headroom != null) {
+                val out = fanTempController.updateHeadroom(
+                    headroom.toDouble(), settings.fanTargetHeadroom.toDouble(), sm.roundToInt(),
+                    POLL_INTERVAL_MS / 1000.0,
+                )
+                android.util.Log.d("PulseFan", "hold headroom=$headroom target=${settings.fanTargetHeadroom} out=$out%")
+                out
+            } else {
+                fanTempController.update(sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0)
+            }
         } else if (sm.roundToInt() >= FanCurve.THERMAL_OVERRIDE_C) {
             // The curve controller forces full fan at the thermal override; say so here too, so the thermal
             // floor below can only ever RAISE the fan, never swap that forced 100 % for a lower floor.

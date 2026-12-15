@@ -372,12 +372,16 @@ class MainActivity : ComponentActivity() {
                                     bias = settings.fanBias,
                                     smartEnabled = settings.fanSmartEnabled,
                                     targetTempC = settings.fanTargetTempC,
+                                    holdHeadroom = settings.fanHoldHeadroom,
+                                    targetHeadroom = settings.fanTargetHeadroom,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
                                     onBiasChange = ::onFanBiasChanged,
                                     onSmartToggle = ::onFanSmartToggled,
                                     onTargetTempChange = ::onFanTargetTempChanged,
+                                    onHoldHeadroomChange = viewModel::setFanHoldHeadroom,
+                                    onTargetHeadroomChange = viewModel::setFanTargetHeadroom,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )
                             } else {

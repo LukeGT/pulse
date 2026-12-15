@@ -28,12 +28,21 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
     private var integral: Double = 0.0
 
     /** Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call. */
-    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double): Int {
+    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double): Int =
+        step((currentTempC - targetTempC).toDouble(), currentTempC, kp, ki, dtSec)
+
+    /**
+     * The same loop with Android's thermal headroom ([ThermalHeadroom]) as the process variable: the fan holds
+     * [headroom] at [targetHeadroom] (1.0 = Android's SEVERE line). [currentTempC] still drives the hard override.
+     */
+    fun updateHeadroom(headroom: Double, targetHeadroom: Double, currentTempC: Int, dtSec: Double): Int =
+        step(headroom - targetHeadroom, currentTempC, HEADROOM_KP, HEADROOM_KI, dtSec)
+
+    private fun step(error: Double, currentTempC: Int, kp: Double, ki: Double, dtSec: Double): Int {
         if (currentTempC >= FanCurve.THERMAL_OVERRIDE_C) {
             integral = 0.0 // safety override: full fan, and don't carry stale integral out of the trip
             return 100
         }
-        val error = (currentTempC - targetTempC).toDouble()
         val floor = minSpinPercent.toDouble()
         // Conditional integration (anti-windup): provisionally integrate, but only keep it if doing so doesn't
         // push further into a saturated rail.
@@ -58,6 +67,13 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
 
         /** Integral gain (% fan per °C·s): slowly trims out a persistent overshoot to settle on target. */
         const val KI_DEFAULT = 0.15
+
+        /**
+         * Headroom gains. Headroom is roughly linear in skin temperature, about 1.0 per 25-30 °C, so the
+         * temperature gains (4 %/°C, 0.15 %/°C·s) scale by ~25 to 100 %/unit and 4 %/unit·s.
+         */
+        const val HEADROOM_KP = 100.0
+        const val HEADROOM_KI = 4.0
 
         /** Default target the controller holds the SoC at — cool enough to dodge throttling, still quiet. */
         const val DEFAULT_TARGET_C = 78
