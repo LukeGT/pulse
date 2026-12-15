@@ -153,12 +153,14 @@ data class FanCurveEditorBindings(
     val bias: Int,                  // Cooler/Quieter live offset (±, % shifted on top of the base)
     val smartEnabled: Boolean,      // closed-loop temp-target mode (vs the manual curve)
     val targetTempC: Int,           // Smart-mode target SoC temperature
+    val thermalFloorStatus: Int,    // Android thermal status (SEVERE/CRITICAL) from which the fan floor applies
     val calibrating: Boolean,
     val onCurveChange: (FanCurve) -> Unit,
     val onResponseStepChange: (Int) -> Unit,
     val onBiasChange: (Int) -> Unit,
     val onSmartToggle: (Boolean) -> Unit,
     val onTargetTempChange: (Int) -> Unit,
+    val onThermalFloorStatusChange: (Int) -> Unit,
     val onAutocalibrate: () -> Unit,
 )
 
