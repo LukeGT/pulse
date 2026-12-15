@@ -105,11 +105,15 @@ class ForegroundAppMonitorService : Service() {
     private val fanCurveController = FanCurveController(writeDuty = { duty -> writeFanDuty(duty) })
     private val fanTempController = FanTempController() // closed-loop temp-target PI (Smart Custom-fan mode)
 
-    /** Android's thermal headroom for the "Hold thermal headroom" fan variant (rate-limited, NaN-safe). */
+    /**
+     * Android's thermal headroom forecast, shared by the "Hold thermal headroom" fan variant and AutoTDP's
+     * THERMAL_BUDGET rail: one [android.os.PowerManager.getThermalHeadroom] call per rate-limit window, both read the cache.
+     */
     private val headroomSampler = ThermalHeadroomSampler { seconds ->
         getSystemService<android.os.PowerManager>()?.getThermalHeadroom(seconds) ?: Float.NaN
     }
     private var holdUsedHeadroom = false
+    private var thermalHeadroom: Float? = null // the rail's last reading, for its tick log
 
     /** The root fan agent (master plan 1.4) — the 120 ms duty check without a root call per check. */
     private val fanAgent by lazy { com.kei.pulse.data.FanAgentRunner(rootScriptsDir, android.os.Process.myPid()) }
@@ -148,13 +152,6 @@ class ForegroundAppMonitorService : Service() {
     private val thermalStatusListener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
         thermalStatus = status
     }
-
-    /**
-     * THERMAL_BUDGET only: Android's thermal headroom FORECAST ([HEADROOM_FORECAST_SEC] ahead; 1.0 = severe throttling), read
-     * at most every [HEADROOM_PERIOD_MS] — the API returns NaN when called more often. Null = unsupported or not read yet.
-     */
-    private var thermalHeadroom: Float? = null
-    private var headroomReadAtMs = 0L
 
     /** The deadman: hands the device back if PULSE dies or freezes while holding it (GitHub #32). */
     private val deadman by lazy { com.kei.pulse.data.DeadmanWatchdog(this) }
@@ -2138,7 +2135,7 @@ class ForegroundAppMonitorService : Service() {
                 AutoTuneController.autoTdpFanTargetC(settings.fanTargetTempC, autoTune.thermalCeilingC())
             else settings.fanTargetTempC
             // "Hold thermal headroom" follows Android's own headroom (1.0 = SEVERE); no reading → the temperature.
-            val headroom = if (settings.fanHoldHeadroom && autoTdpPackage == null) {
+            val headroom = if (settings.fanHoldHeadroom) {
                 headroomSampler.sample(android.os.SystemClock.elapsedRealtime())
             } else null
             if ((headroom != null) != holdUsedHeadroom) {
@@ -3427,11 +3424,10 @@ class ForegroundAppMonitorService : Service() {
         val primePeak = policies.filterNot { it.isGpu }.maxByOrNull { it.selectableMaxFreq }
             ?.cpuIds?.mapNotNull { telemetry.cpuCoreLoadsPercent.getOrNull(it) }?.maxOrNull()
         autoTune.androidThermalStatus = thermalStatus // ANDROID_THERMAL: Android's own verdict (read under the rail only)
-        if (com.kei.pulse.model.ControllerRail.THERMAL_BUDGET in autoTune.rails && nowMs - headroomReadAtMs >= HEADROOM_PERIOD_MS) {
-            headroomReadAtMs = nowMs
-            thermalHeadroom = runCatching {
-                getSystemService<android.os.PowerManager>()?.getThermalHeadroom(HEADROOM_FORECAST_SEC)
-            }.getOrNull()?.takeUnless { it.isNaN() }
+        thermalHeadroom = if (com.kei.pulse.model.ControllerRail.THERMAL_BUDGET in autoTune.rails) {
+            headroomSampler.sample(android.os.SystemClock.elapsedRealtime())
+        } else {
+            null
         }
         autoTune.thermalHeadroom = thermalHeadroom
         val decision = autoTune.step(
@@ -4736,12 +4732,6 @@ class ForegroundAppMonitorService : Service() {
          * Restart recovery's look-back: long enough to see a game that has been in front for hours (steady
          * play emits no new RESUMED events). One query at service start, so the size is no concern.
          */
-        /** THERMAL_BUDGET: how often Android's thermal headroom forecast is read (the API returns NaN when called more often). */
-        private const val HEADROOM_PERIOD_MS = 10_000L
-
-        /** …and how far ahead it forecasts (s). */
-        private const val HEADROOM_FORECAST_SEC = 10
-
         private const val RECOVERY_EVENT_WINDOW_MS = 12 * 60 * 60 * 1000L
         // Per-app draw is only counted above this load — idle/menu (≈1-2%) is frozen out so it can't poison
         // the average; real play (CPU/GPU load ~15-50%) clears it easily.

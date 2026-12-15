@@ -24,7 +24,7 @@ class ThermalHeadroomSampler(private val read: (forecastSeconds: Int) -> Float) 
     }
 
     companion object {
-        const val FORECAST_SECONDS = 8
+        const val FORECAST_SECONDS = 10
         const val MIN_INTERVAL_MS = 1_100L
         const val STALE_MS = 10_000L
         const val TARGET_DEFAULT = 1.0f

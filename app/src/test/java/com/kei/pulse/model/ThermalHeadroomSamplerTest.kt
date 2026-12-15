@@ -28,4 +28,12 @@ class ThermalHeadroomSamplerTest {
         assertNull(ThermalHeadroomSampler { Float.NaN }.sample(0))
         assertNull(ThermalHeadroomSampler { error("boom") }.sample(0))
     }
+
+    @Test fun `two readers in one window share one platform call with the shared forecast`() {
+        val seconds = mutableListOf<Int>()
+        val s = ThermalHeadroomSampler { seconds += it; 0.9f }
+        assertEquals(0.9f, s.sample(5_000)!!, 0f) // fan Hold
+        assertEquals(0.9f, s.sample(5_000)!!, 0f) // THERMAL_BUDGET rail
+        assertEquals(listOf(10), seconds)
+    }
 }
