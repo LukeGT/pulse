@@ -274,6 +274,10 @@ fun TelemetryHud(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TelemetryMetric("CPU TEMP", snap.cpuTempC?.toString(), "°C", tempColor(snap.cpuTempC, muted), Modifier.weight(1f))
                 TelemetryMetric("GPU TEMP", snap.gpuTempC?.toString(), "°C", tempColor(snap.gpuTempC, muted), Modifier.weight(1f))
+                TelemetryMetric(
+                    "HEADROOM", snap.thermalHeadroom?.let { "%.2f".format(java.util.Locale.US, it) }, "",
+                    headroomColor(snap.thermalHeadroom, muted), Modifier.weight(1f),
+                )
                 TelemetryMetric("DRAW", drawValue, drawUnit, drawColor(snap.batteryDrawW, snap.batteryDrawMa, estimatedPeakW, snap.isDischarging, muted), Modifier.weight(1f))
                 TelemetryMetric("EST PK", estimatedPeakW?.let { String.format(java.util.Locale.US, "%.0f", it) }, "W", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             }
@@ -295,6 +299,9 @@ private fun meterRamp(fraction: Float): Color {
 
 private fun tempColor(c: Int?, fallback: Color): Color =
     c?.let { meterRamp((it - 40f) / 50f) } ?: fallback // 40°C cool → 90°C hot
+
+internal fun headroomColor(h: Float?, fallback: Color): Color =
+    h?.let { meterRamp(com.kei.pulse.model.ThermalHeadroomSampler.meterFraction(it)) } ?: fallback
 
 private fun loadColor(percent: Int?, fallback: Color): Color =
     percent?.let { meterRamp(it / 100f) } ?: fallback

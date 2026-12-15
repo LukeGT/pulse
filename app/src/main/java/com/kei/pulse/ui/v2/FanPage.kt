@@ -191,8 +191,7 @@ private fun CustomFan(editor: FanCurveEditorBindings, liveTempC: Int?, liveDutyP
         val wide = maxWidth >= 640.dp
         val main: @Composable ColumnScope.() -> Unit = {
             if (editor.smartEnabled) {
-                if (editor.holdHeadroom) TargetHeadroom(editor)
-                TargetTemp(editor)
+                if (editor.holdHeadroom) TargetHeadroom(editor) else TargetTemp(editor)
             } else {
                 SectionTitle("Curve")
                 FanCurveGraph(pointsState, biasState, editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))

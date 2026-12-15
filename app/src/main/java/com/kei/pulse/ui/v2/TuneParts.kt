@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -52,6 +53,7 @@ import com.kei.pulse.model.CpuPolicyInfo
 import com.kei.pulse.model.PerAppConfig
 import com.kei.pulse.model.PowerTier
 import com.kei.pulse.model.RgbMode
+import com.kei.pulse.ui.headroomColor
 import com.kei.pulse.ui.theme.LocalPulseStyle
 import com.kei.pulse.ui.v2.pulseFocusRing
 import kotlin.math.roundToInt
@@ -185,6 +187,9 @@ fun LiveHeroCard(
                     }
                     BigMetric(draw?.let(::fmt1) ?: "—", "W", if (snap.isDischarging) "draw" else "charging")
                     BigMetric(snap.cpuTempC?.toString() ?: "—", "°C", "CPU · GPU ${snap.gpuTempC?.let { "$it °C" } ?: "—"}")
+                    snap.thermalHeadroom?.let {
+                        BigMetric("%.2f".format(java.util.Locale.US, it), "", "HEADROOM", valueColor = headroomColor(it, Color.Unspecified))
+                    }
                 }
             }
             val meter: @Composable (Modifier) -> Unit = { m ->
@@ -294,8 +299,9 @@ private fun ControlRow(label: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BigMetric(value: String, unit: String, caption: String, big: Boolean = false) {
+private fun BigMetric(value: String, unit: String, caption: String, big: Boolean = false, valueColor: Color = Color.Unspecified) {
     val s = LocalPulseStyle.current
+    val ink = valueColor.takeOrElse { s.ink }
     Column {
         Row(verticalAlignment = Alignment.Bottom) {
             val bigInk = when (s.cardForm) {
@@ -306,7 +312,7 @@ private fun BigMetric(value: String, unit: String, caption: String, big: Boolean
                 // One baseline for the big number, the small ones and their units; the big one's thin "6" starts well inside its box.
                 Text(
                     value,
-                    style = numStyle(if (big) 64.sp else 34.sp, if (big) bigInk else s.ink).copy(fontWeight = FontWeight(if (big) 200 else 300)),
+                    style = numStyle(if (big) 64.sp else 34.sp, if (big) bigInk else ink).copy(fontWeight = FontWeight(if (big) 200 else 300)),
                     maxLines = 1,
                     modifier = Modifier.alignByBaseline().then(if (big) Modifier.offset(x = (-3).dp) else Modifier.padding(bottom = 9.dp)).fitLine(s),
                 )
@@ -316,7 +322,7 @@ private fun BigMetric(value: String, unit: String, caption: String, big: Boolean
                 }
                 return@Row
             }
-            Text(value, style = numStyle(if (big) 60.sp else 34.sp, if (big) bigInk else s.ink), maxLines = 1)
+            Text(value, style = numStyle(if (big) 60.sp else 34.sp, if (big) bigInk else ink), maxLines = 1)
             if (unit.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
                 Text(unit, style = numStyle(15.sp, s.inkDim).copy(fontWeight = FontWeight.Medium), modifier = Modifier.padding(bottom = if (big) 12.dp else 6.dp))

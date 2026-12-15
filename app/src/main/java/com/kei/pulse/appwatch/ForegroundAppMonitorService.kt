@@ -105,13 +105,6 @@ class ForegroundAppMonitorService : Service() {
     private val fanCurveController = FanCurveController(writeDuty = { duty -> writeFanDuty(duty) })
     private val fanTempController = FanTempController() // closed-loop temp-target PI (Smart Custom-fan mode)
 
-    /**
-     * Android's thermal headroom forecast, shared by the "Hold thermal headroom" fan variant and AutoTDP's
-     * THERMAL_BUDGET rail: one [android.os.PowerManager.getThermalHeadroom] call per rate-limit window, both read the cache.
-     */
-    private val headroomSampler = ThermalHeadroomSampler { seconds ->
-        getSystemService<android.os.PowerManager>()?.getThermalHeadroom(seconds) ?: Float.NaN
-    }
     private var holdUsedHeadroom = false
     private var thermalHeadroom: Float? = null // the rail's last reading, for its tick log
 
@@ -2136,7 +2129,7 @@ class ForegroundAppMonitorService : Service() {
             else settings.fanTargetTempC
             // "Hold thermal headroom" follows Android's own headroom (1.0 = SEVERE); no reading → the temperature.
             val headroom = if (settings.fanHoldHeadroom) {
-                headroomSampler.sample(android.os.SystemClock.elapsedRealtime())
+                com.kei.pulse.data.ThermalHeadroomSource.sample(this)
             } else null
             if ((headroom != null) != holdUsedHeadroom) {
                 holdUsedHeadroom = headroom != null
@@ -3425,7 +3418,7 @@ class ForegroundAppMonitorService : Service() {
             ?.cpuIds?.mapNotNull { telemetry.cpuCoreLoadsPercent.getOrNull(it) }?.maxOrNull()
         autoTune.androidThermalStatus = thermalStatus // ANDROID_THERMAL: Android's own verdict (read under the rail only)
         thermalHeadroom = if (com.kei.pulse.model.ControllerRail.THERMAL_BUDGET in autoTune.rails) {
-            headroomSampler.sample(android.os.SystemClock.elapsedRealtime())
+            com.kei.pulse.data.ThermalHeadroomSource.sample(this)
         } else {
             null
         }

@@ -11,6 +11,7 @@ class ThermalHeadroomSampler(private val read: (forecastSeconds: Int) -> Float) 
     private var lastGoodMs = Long.MIN_VALUE
     private var lastCallMs = Long.MIN_VALUE
 
+    @Synchronized
     fun sample(nowMs: Long): Float? {
         if (lastCallMs == Long.MIN_VALUE || nowMs - lastCallMs >= MIN_INTERVAL_MS) {
             lastCallMs = nowMs
@@ -30,5 +31,8 @@ class ThermalHeadroomSampler(private val read: (forecastSeconds: Int) -> Float) 
         const val TARGET_DEFAULT = 1.0f
         const val TARGET_MIN = 0.6f
         const val TARGET_MAX = 1.5f
+
+        /** Dashboard colour position (0 calm .. 1 hot): 1.0 (SEVERE) is the midpoint, 1.4 and up is red. */
+        fun meterFraction(headroom: Float): Float = ((headroom - 0.6f) / 0.8f).coerceIn(0f, 1f)
     }
 }

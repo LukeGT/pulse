@@ -36,4 +36,10 @@ class ThermalHeadroomSamplerTest {
         assertEquals(0.9f, s.sample(5_000)!!, 0f) // THERMAL_BUDGET rail
         assertEquals(listOf(10), seconds)
     }
+
+    @Test fun `dashboard colour fraction is calm at 0_8, mid at 1_0 and hot from 1_4`() {
+        assertEquals(0.25f, ThermalHeadroomSampler.meterFraction(0.8f), 1e-6f)
+        assertEquals(0.5f, ThermalHeadroomSampler.meterFraction(1.0f), 1e-6f)
+        assertEquals(1f, ThermalHeadroomSampler.meterFraction(1.6f), 0f)
+    }
 }
