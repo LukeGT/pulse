@@ -67,8 +67,21 @@ class FanTempControllerTest {
         assertEquals(20, controller().update(60, 78, 1.0))
     }
 
-    @Test fun `with allow-off output below the spin-up floor counts as off`() {
-        assertEquals(0, controller().update(79, 78, 1.0, allowOff = true)) // ~4% + integral, far below 20
-        assertTrue(controller().update(85, 78, 1.0, allowOff = true) >= 20)
+    @Test fun `with allow-off any error over target runs at once, from the floor up`() {
+        val c = controller()
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
+        assertEquals(24, c.update(79, 78, 1.0, allowOff = true)) // 20 + 4*1, not ~100 s of integral
+        assertEquals(20, controller().update(78, 78, 1.0, allowOff = false))
+    }
+
+    @Test fun `with allow-off it stays on until under target and the integral has wound down`() {
+        val c = controller()
+        repeat(20) { c.update(80, 78, 1.0, allowOff = true) } // integral builds up
+        assertTrue(c.update(77, 78, 1.0, allowOff = true) >= 20) // under target but still wound up: stays on
+        var ticks = 0
+        while (c.update(77, 78, 1.0, allowOff = true) != 0 && ticks < 500) ticks++
+        assertTrue(ticks in 1..499)
+        repeat(60) { c.update(77, 78, 1.0, allowOff = true) } // still off, integral drains to 0
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
     }
 }
