@@ -27,23 +27,35 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
 
     private var integral: Double = 0.0
 
-    /** Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call. */
-    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double): Int {
+    /**
+     * Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call.
+     * With [allowOff] the fan is off (0) at/under target once the integral has wound down, and any error over target
+     * runs the PI from [minSpinPercent] up at once.
+     */
+    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double, allowOff: Boolean = false): Int {
         if (currentTempC >= FanCurve.THERMAL_OVERRIDE_C) {
             integral = 0.0 // safety override: full fan, and don't carry stale integral out of the trip
             return 100
         }
         val error = (currentTempC - targetTempC).toDouble()
-        val floor = minSpinPercent.toDouble()
         // Conditional integration (anti-windup): provisionally integrate, but only keep it if doing so doesn't
         // push further into a saturated rail.
         val candidateIntegral = integral + error * dtSec
-        val provisional = floor + kp * error + ki * candidateIntegral
+        val base = minSpinPercent.toDouble()
+        val provisional = base + kp * error + ki * candidateIntegral
         val saturatingHigh = provisional > 100.0 && error > 0.0
-        val saturatingLow = provisional < floor && error < 0.0
+        if (allowOff) {
+            // Two regimes around the 20 % stall floor: off while at/under target with the integral wound down,
+            // otherwise the normal PI from the floor up. The integral never goes below 0.
+            if (!saturatingHigh) integral = candidateIntegral.coerceAtLeast(0.0)
+            val out = base + kp * error + ki * integral
+            if (error <= 0.0 && out <= base) return FanCurve.OFF_PERCENT
+            return out.roundToInt().coerceIn(minSpinPercent, 100)
+        }
+        val saturatingLow = provisional < base && error < 0.0
         if (!saturatingHigh && !saturatingLow) integral = candidateIntegral
 
-        val out = floor + kp * error + ki * integral
+        val out = base + kp * error + ki * integral
         return out.roundToInt().coerceIn(minSpinPercent, 100)
     }
 

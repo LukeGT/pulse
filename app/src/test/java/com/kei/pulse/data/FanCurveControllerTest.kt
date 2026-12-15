@@ -165,4 +165,71 @@ class FanCurveControllerTest {
     @Test fun `rpm reads back from the injected reader`() {
         assertEquals(4800, controller(mutableListOf()).rpm())
     }
+
+    // "Allow fan to turn off (0%)": OFF = duty 0 + power state 0; the spin-up floor is 20%.
+    private fun offController(log: MutableList<String>, allowOff: Boolean = true) =
+        FanCurveController(
+            writeDuty = { log += "duty$it" }, readRpm = { null }, writePower = { log += if (it) "on" else "off" },
+        ).apply {
+            period = 50000; slewPerSecond = 100; this.allowOff = allowOff
+            curve = FanCurve(
+                listOf(FanCurvePoint(30, 0), FanCurvePoint(40, 0), FanCurvePoint(50, 30), FanCurvePoint(90, 100)),
+            )
+        }
+
+    @Test fun `with allow-off a 0 percent target writes duty 0 then power off, and restarts power first`() {
+        val log = mutableListOf<String>()
+        val c = offController(log)
+        c.setTarget(35); c.slew(1000)
+        assertEquals(listOf("duty0", "off"), log)
+        log.clear()
+        c.setTarget(70); c.slew(1000) // restart: power on before the duty, jumping straight to the 20% spin-up
+        assertEquals("on", log.first())
+        assertEquals("duty${FanCurve.percentToDuty(c.appliedPercent, 50000)}", log.last())
+    }
+
+    @Test fun `a target in the stall zone runs at the spin-up floor and a stopped fan jumps to it`() {
+        val log = mutableListOf<String>()
+        val c = offController(log).apply { curve = FanCurve(listOf(FanCurvePoint(30, 10))) }
+        c.setTarget(35); c.slew(1000)
+        assertEquals(listOf("duty10000"), log) // 10% is the stall zone: run at 20%, never write 5000
+    }
+
+    @Test fun `the curve restarts the fan only once the temp is above where it switched off`() {
+        val log = mutableListOf<String>()
+        val c = offController(log)
+        c.setTarget(40); c.slew(1000) // off at 40
+        c.setTarget(42); c.slew(1000) // curve wants 15 here, but 42 < 40 + 3: stays off
+        assertEquals(0, c.appliedPercent)
+        c.setTarget(48); c.slew(1000)
+        assertTrue(c.appliedPercent >= FanCurve.MIN_PERCENT)
+    }
+
+    @Test fun `the thermal override and a hand-back power the fan on`() {
+        val log = mutableListOf<String>()
+        val c = offController(log)
+        c.setTarget(35); c.slew(1000); log.clear()
+        c.setTarget(FanCurve.THERMAL_OVERRIDE_C); c.slew(1000)
+        assertEquals(listOf("on", "duty50000"), log)
+        c.setTarget(35); c.slew(1000)
+        log.clear(); c.reset()
+        assertEquals(listOf("on"), log)
+    }
+
+    @Test fun `with the switch off the floor stays at 20 percent and the power state is never touched`() {
+        val log = mutableListOf<String>()
+        val c = offController(log, allowOff = false)
+        c.setTarget(35); c.slew(1000)
+        assertEquals(FanCurve.MIN_PERCENT, c.appliedPercent)
+        assertFalse(log.any { it == "on" || it == "off" })
+    }
+
+    @Test fun `turning the switch off while the fan is off powers it back on at the floor`() {
+        val log = mutableListOf<String>()
+        val c = offController(log)
+        c.setTarget(35); c.slew(1000); log.clear()
+        c.allowOff = false
+        c.setTarget(35); c.slew(1000)
+        assertEquals(listOf("on", "duty10000"), log)
+    }
 }

@@ -22,29 +22,53 @@ import kotlin.math.roundToInt
 class FanCurveController(
     private val writeDuty: (Int) -> Unit = Companion::writeDutyToDevice,
     private val readRpm: () -> Int? = Companion::readRpmFromDevice,
+    private val writePower: (Boolean) -> Unit = Companion::writePowerToDevice,
 ) {
     var curve: FanCurve = FanCurve.DEFAULT
     var slewPerSecond: Int = FanCurve.DEFAULT_SLEW
     var period: Int = DEFAULT_PERIOD
 
+    /** "Allow fan to turn off": targets may reach 0 % (duty 0 + power off); otherwise the 20 % floor holds. */
+    var allowOff: Boolean = false
+
     private var appliedF: Float = FanCurve.MIN_PERCENT.toFloat()
     private var targetPercent: Int = FanCurve.MIN_PERCENT
     private var forceFull: Boolean = false
+    private var poweredOff: Boolean = false // we wrote power state 0 and have not switched it back on
+    private var offAtTempC: Int? = null // temp where the curve switched the fan off, for the restart hysteresis
     @Volatile private var lastWrittenDuty: Int = -1 // -1 = nothing written yet → force the first write
 
     val appliedPercent: Int get() = appliedF.roundToInt()
+    private val isOff: Boolean get() = allowOff && appliedPercent == FanCurve.OFF_PERCENT
 
-    /** Pick the goal % for [tempC] from the curve. At/above the thermal trip, latch a snap-to-full. */
+    /** The duty the fan is meant to hold right now (0 when off). */
+    val intendedDuty: Int get() = if (isOff) 0 else FanCurve.percentToDuty(appliedPercent, period)
+
+    /**
+     * Pick the goal % for [tempC] from the curve. At/above the thermal trip, latch a snap-to-full. Once the
+     * curve has switched the fan off it only restarts [OFF_HYSTERESIS_C] above that temp, so it can't flap.
+     */
     fun setTarget(tempC: Int) {
         forceFull = tempC >= FanCurve.THERMAL_OVERRIDE_C
-        targetPercent = if (forceFull) 100 else curve.percentFor(tempC)
+        var target = if (forceFull) 100 else curve.percentFor(tempC).coerceAtLeast(FanCurve.floorFor(allowOff))
+        if (target == FanCurve.OFF_PERCENT) {
+            offAtTempC = offAtTempC ?: tempC
+        } else {
+            if (allowOff && !forceFull && offAtTempC?.let { tempC < it + OFF_HYSTERESIS_C } == true) {
+                target = FanCurve.OFF_PERCENT
+            } else {
+                offAtTempC = null
+            }
+        }
+        targetPercent = target
     }
 
     /** Set the goal duty % directly (the closed-loop [FanTempController] path, which bypasses the curve). The
      *  caller already applied its own thermal-trip safety, so [percent] == 100 just slews to full normally. */
     fun setTargetPercent(percent: Int) {
         forceFull = false
-        targetPercent = percent.coerceIn(FanCurve.MIN_PERCENT, 100)
+        offAtTempC = null
+        targetPercent = percent.coerceIn(FanCurve.floorFor(allowOff), 100)
     }
 
     /**
@@ -58,18 +82,31 @@ class FanCurveController(
             appliedF = 100f // safety: jump to full at the thermal trip, don't ramp into an overheat
         } else {
             val maxStep = max(1f, slewPerSecond * dtMillis / 1000f)
-            val target = targetPercent.toFloat()
+            // The fan stalls below the floor: a target in 1..19 % means the floor, and a fan that is off jumps to it.
+            val target = (if (targetPercent in 1 until FanCurve.MIN_PERCENT) FanCurve.MIN_PERCENT else targetPercent)
+                .toFloat()
+            if (appliedF == 0f && target > 0f) appliedF = FanCurve.MIN_PERCENT.toFloat()
             appliedF = when {
                 target > appliedF -> (appliedF + maxStep).coerceAtMost(target)
                 target < appliedF -> (appliedF - maxStep).coerceAtLeast(target)
                 else -> appliedF
             }
         }
-        val duty = FanCurve.percentToDuty(appliedF.roundToInt(), period)
+        if (isOff) { // OFF = duty 0 and power state 0, as SleepFan writes it
+            if (lastWrittenDuty != 0) { writeDuty(0); lastWrittenDuty = 0 }
+            if (!poweredOff) { writePower(false); poweredOff = true }
+            return
+        }
+        powerOnIfOff() // state first, then the duty
+        val duty = intendedDuty
         if (duty != lastWrittenDuty) {
             writeDuty(duty)
             lastWrittenDuty = duty
         }
+    }
+
+    private fun powerOnIfOff() {
+        if (poweredOff) { writePower(true); poweredOff = false }
     }
 
     /**
@@ -95,9 +132,10 @@ class FanCurveController(
      * waiting for the next (slower) [slew] — the difference between an inaudible correction and a brief rev.
      */
     fun reassertCurrentDuty() {
-        val duty = FanCurve.percentToDuty(appliedF.roundToInt(), period)
+        val duty = intendedDuty
         writeDuty(duty)
         lastWrittenDuty = duty
+        if (isOff) { writePower(false); poweredOff = true }
     }
 
     /** Live fan RPM from the tach node, or null if unreadable. */
@@ -105,6 +143,8 @@ class FanCurveController(
 
     /** Forget the eased state so a new session re-slews from the floor (and forces the next write). */
     fun reset() {
+        powerOnIfOff() // never leave the fan switched off behind a stopped session
+        offAtTempC = null
         appliedF = FanCurve.MIN_PERCENT.toFloat()
         targetPercent = FanCurve.MIN_PERCENT
         forceFull = false
@@ -113,6 +153,15 @@ class FanCurveController(
 
     companion object {
         const val DEFAULT_PERIOD = 50000
+
+        /** After the curve switches the fan off, it restarts only this many °C above the switch-off temp. */
+        const val OFF_HYSTERESIS_C = 3
+
+        /** Fan power switch (1 on / 0 off); a no-op on fans without one. */
+        fun writePowerToDevice(on: Boolean) {
+            val path = FanController.hardware.statePath ?: return
+            RootSupport.runRootCommand("echo ${if (on) 1 else 0} > $path")
+        }
 
         /**
          * Set true while a one-shot external driver (the autocalibrate sweep) is writing the fan PWM duty
