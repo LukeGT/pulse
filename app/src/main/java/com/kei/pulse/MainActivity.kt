@@ -372,12 +372,14 @@ class MainActivity : ComponentActivity() {
                                     bias = settings.fanBias,
                                     smartEnabled = settings.fanSmartEnabled,
                                     targetTempC = settings.fanTargetTempC,
+                                    thermalFloorStatus = settings.thermalFanFloorStatus,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
                                     onBiasChange = ::onFanBiasChanged,
                                     onSmartToggle = ::onFanSmartToggled,
                                     onTargetTempChange = ::onFanTargetTempChanged,
+                                    onThermalFloorStatusChange = viewModel::setThermalFanFloorStatus,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )
                             } else {

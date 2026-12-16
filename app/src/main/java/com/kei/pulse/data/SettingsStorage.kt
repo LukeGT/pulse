@@ -14,6 +14,7 @@ import com.kei.pulse.model.AppSettings
 import com.kei.pulse.model.CustomTuning
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.FanTempController
+import com.kei.pulse.model.ThermalFanFloor
 import com.kei.pulse.model.OverlayElement
 import com.kei.pulse.model.OverlayPreset
 import com.kei.pulse.model.OverlayScale
@@ -109,6 +110,7 @@ class SettingsStorage(private val context: Context) {
     private val fanResponseKey = intPreferencesKey("fan_response_step")
     private val fanBiasKey = intPreferencesKey("fan_bias")
     private val fanSmartKey = booleanPreferencesKey("fan_smart_enabled")
+    private val thermalFanFloorStatusKey = intPreferencesKey("thermal_fan_floor_status")
     private val fanTargetTempKey = intPreferencesKey("fan_target_temp")
     private val rgbModeKey = stringPreferencesKey("rgb_mode")
     private val rgbManualTargetKey = stringPreferencesKey("rgb_manual_target")
@@ -186,6 +188,7 @@ class SettingsStorage(private val context: Context) {
             fanBias = preferences[fanBiasKey] ?: 0,
             fanSmartEnabled = preferences[fanSmartKey] ?: true,
             fanTargetTempC = preferences[fanTargetTempKey] ?: FanTempController.DEFAULT_TARGET_C,
+            thermalFanFloorStatus = preferences[thermalFanFloorStatusKey] ?: ThermalFanFloor.STATUS_SEVERE,
         )
     }
 
@@ -292,6 +295,14 @@ class SettingsStorage(private val context: Context) {
     /** Persist whether the Smart (closed-loop temp-target) Custom fan controller is enabled vs the manual curve. */
     suspend fun persistFanSmartEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[fanSmartKey] = enabled }
+    }
+
+    /** Persist the Android thermal status (SEVERE or CRITICAL) from which the fan floor applies. */
+    suspend fun persistThermalFanFloorStatus(status: Int) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[thermalFanFloorStatusKey] =
+                status.coerceIn(ThermalFanFloor.STATUS_SEVERE, ThermalFanFloor.STATUS_CRITICAL)
+        }
     }
 
     /** Persist the Smart-mode target SoC temperature (°C), clamped to the controller's selectable band. */

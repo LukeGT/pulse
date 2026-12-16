@@ -59,6 +59,7 @@ import com.kei.pulse.model.FanCurveEditing
 import com.kei.pulse.model.FanCurvePoint
 import com.kei.pulse.model.FanGraphGeometry
 import com.kei.pulse.model.FanTempController
+import com.kei.pulse.model.ThermalFanFloor
 import com.kei.pulse.ui.FanCurveEditorBindings
 import com.kei.pulse.ui.theme.LocalPulseStyle
 import kotlin.math.hypot
@@ -260,8 +261,25 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
     }
     // GitHub #27 asked which sensor this follows. Say it, and say what overrides it.
     Text(
-        "Follows the hotter of the CPU and GPU. Never runs below 45 % while Android reports it is throttling.",
+        "Follows the hotter of the CPU and GPU. " +
+            if (editor.thermalFloorStatus >= ThermalFanFloor.STATUS_CRITICAL) {
+                "Runs at 100 % when Android reports critical throttling."
+            } else {
+                "Never runs below 45 % while Android reports severe throttling, 100 % at critical."
+            },
         style = metaStyle(12.sp),
+    )
+    // Android's status can sit at Severe on the skin sensor alone while the CPU and GPU are cool.
+    Text("Raise the fan from Android thermal status", style = bodyStyle(15.sp, s.ink, FontWeight.SemiBold))
+    PSegmented(
+        options = listOf(Seg("Severe"), Seg("Critical")),
+        selected = if (editor.thermalFloorStatus >= ThermalFanFloor.STATUS_CRITICAL) 1 else 0,
+        onSelect = {
+            editor.onThermalFloorStatusChange(
+                if (it == 1) ThermalFanFloor.STATUS_CRITICAL else ThermalFanFloor.STATUS_SEVERE,
+            )
+        },
+        fill = true,
     )
     // The system fan tile is the device maker's and can't be relabelled: it has no name for the manual mode PULSE
     // drives the fan in, and reads Smart while PULSE rests the fan on the device's own curve (Odin 3, 2026-11-26).

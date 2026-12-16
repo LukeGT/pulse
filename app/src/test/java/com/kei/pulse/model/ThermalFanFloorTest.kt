@@ -38,4 +38,19 @@ class ThermalFanFloorTest {
     @Test fun `unknown or negative statuses mean no floor`() {
         assertEquals(30, ThermalFanFloor.apply(30, status = -1))
     }
+
+    @Test fun `starting at CRITICAL, SEVERE no longer raises the fan`() {
+        assertEquals(25, ThermalFanFloor.apply(25, status = 3, startStatus = ThermalFanFloor.STATUS_CRITICAL))
+        assertEquals(0, ThermalFanFloor.floorFor(3, ThermalFanFloor.STATUS_CRITICAL))
+    }
+
+    @Test fun `starting at CRITICAL, CRITICAL and above still go to full`() {
+        assertEquals(100, ThermalFanFloor.apply(25, status = 4, startStatus = ThermalFanFloor.STATUS_CRITICAL))
+        assertEquals(100, ThermalFanFloor.floorFor(6, ThermalFanFloor.STATUS_CRITICAL))
+    }
+
+    @Test fun `the default start is SEVERE, as before`() {
+        assertEquals(ThermalFanFloor.floorFor(3), ThermalFanFloor.floorFor(3, ThermalFanFloor.STATUS_SEVERE))
+        assertEquals(ThermalFanFloor.STATUS_SEVERE, AppSettings().thermalFanFloorStatus)
+    }
 }

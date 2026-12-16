@@ -27,8 +27,12 @@ object ThermalFanFloor {
     const val STATUS_SEVERE = 3
     const val STATUS_CRITICAL = 4
 
-    /** Minimum fan duty % for an Android thermal status; 0 = no floor. */
-    fun floorFor(status: Int): Int = when {
+    /**
+     * Minimum fan duty % for an Android thermal status; 0 = no floor. The floor applies from [startStatus]
+     * (SEVERE by default; the user may pick CRITICAL when a skin sensor alone holds Android at SEVERE).
+     */
+    fun floorFor(status: Int, startStatus: Int = STATUS_SEVERE): Int = when {
+        status < startStatus -> 0
         status >= STATUS_CRITICAL -> 100
         status >= STATUS_SEVERE -> SEVERE_FLOOR_PERCENT
         else -> 0 // NONE / LIGHT / MODERATE: the user's curve or target stays in charge
@@ -38,5 +42,6 @@ object ThermalFanFloor {
     const val SEVERE_FLOOR_PERCENT = 45
 
     /** The fan duty to drive: the curve/PI's wish, raised to the thermal floor when Android says it's hot. */
-    fun apply(targetPercent: Int, status: Int): Int = maxOf(targetPercent, floorFor(status)).coerceAtMost(100)
+    fun apply(targetPercent: Int, status: Int, startStatus: Int = STATUS_SEVERE): Int =
+        maxOf(targetPercent, floorFor(status, startStatus)).coerceAtMost(100)
 }
