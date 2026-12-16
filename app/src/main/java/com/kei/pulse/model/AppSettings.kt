@@ -191,6 +191,9 @@ data class AppSettings(
     // hand-edit the curve. Inert unless the fan mode is FanController.CUSTOM (Odin 3 / RP6 / Thor).
     val fanSmartEnabled: Boolean = true,
     val fanTargetTempC: Int = FanTempController.DEFAULT_TARGET_C,
+    // Hold variant: follow Android's thermal headroom (1.0 = SEVERE) instead of the CPU/GPU temperature.
+    val fanHoldHeadroom: Boolean = false,
+    val fanTargetHeadroom: Float = ThermalHeadroomSampler.TARGET_DEFAULT,
     // RGB joystick LED. Inert where the vendor joystick-LED key isn't present. BATTERY/HEAT are automatic;
     // MANUAL is per-stick: each stick's color (ARGB, stored at full value) + brightness (0..1, baked in at apply).
     val rgbMode: RgbMode = RgbMode.OFF,

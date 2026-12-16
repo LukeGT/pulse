@@ -904,6 +904,16 @@ class TunerViewModel(
         }
     }
 
+    /** Persist the Hold variant (thermal headroom vs temperature); the service reads it live. */
+    fun setFanHoldHeadroom(enabled: Boolean) {
+        viewModelScope.launch { settingsStorage.persistFanHoldHeadroom(enabled) }
+    }
+
+    /** Persist the Hold-headroom target the controller holds. */
+    fun setFanTargetHeadroom(target: Float) {
+        viewModelScope.launch { settingsStorage.persistFanTargetHeadroom(target) }
+    }
+
     /** Persist the Smart-mode target SoC temperature (°C) the controller holds. */
     fun setFanTargetTemp(tempC: Int, onSaved: () -> Unit = {}) {
         viewModelScope.launch {

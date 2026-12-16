@@ -43,6 +43,7 @@ import com.kei.pulse.model.AutoTdpBias
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.PerAppConfig
 import com.kei.pulse.model.PowerTier
+import com.kei.pulse.model.ThermalHeadroomSampler
 import kotlinx.coroutines.delay
 
 @Composable
@@ -153,12 +154,16 @@ data class FanCurveEditorBindings(
     val bias: Int,                  // Cooler/Quieter live offset (±, % shifted on top of the base)
     val smartEnabled: Boolean,      // closed-loop temp-target mode (vs the manual curve)
     val targetTempC: Int,           // Smart-mode target SoC temperature
+    val holdHeadroom: Boolean,      // Hold follows Android's thermal headroom instead of the temperature
+    val targetHeadroom: Float,      // the headroom Hold keeps (1.0 = Android's SEVERE line)
     val calibrating: Boolean,
     val onCurveChange: (FanCurve) -> Unit,
     val onResponseStepChange: (Int) -> Unit,
     val onBiasChange: (Int) -> Unit,
     val onSmartToggle: (Boolean) -> Unit,
     val onTargetTempChange: (Int) -> Unit,
+    val onHoldHeadroomChange: (Boolean) -> Unit,
+    val onTargetHeadroomChange: (Float) -> Unit,
     val onAutocalibrate: () -> Unit,
 )
 
@@ -270,6 +275,10 @@ fun TelemetryHud(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TelemetryMetric("CPU TEMP", snap.cpuTempC?.toString(), "°C", tempColor(snap.cpuTempC, muted), Modifier.weight(1f))
                 TelemetryMetric("GPU TEMP", snap.gpuTempC?.toString(), "°C", tempColor(snap.gpuTempC, muted), Modifier.weight(1f))
+                TelemetryMetric(
+                    "THERMAL LOAD", snap.thermalHeadroom?.let { ThermalHeadroomSampler.loadPercent(it).toString() }, "%",
+                    headroomColor(snap.thermalHeadroom, muted), Modifier.weight(1f),
+                )
                 TelemetryMetric("DRAW", drawValue, drawUnit, drawColor(snap.batteryDrawW, snap.batteryDrawMa, estimatedPeakW, snap.isDischarging, muted), Modifier.weight(1f))
                 TelemetryMetric("EST PK", estimatedPeakW?.let { String.format(java.util.Locale.US, "%.0f", it) }, "W", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             }
@@ -291,6 +300,9 @@ private fun meterRamp(fraction: Float): Color {
 
 private fun tempColor(c: Int?, fallback: Color): Color =
     c?.let { meterRamp((it - 40f) / 50f) } ?: fallback // 40°C cool → 90°C hot
+
+internal fun headroomColor(h: Float?, fallback: Color): Color =
+    h?.let { meterRamp(com.kei.pulse.model.ThermalHeadroomSampler.meterFraction(it)) } ?: fallback
 
 private fun loadColor(percent: Int?, fallback: Color): Color =
     percent?.let { meterRamp(it / 100f) } ?: fallback
