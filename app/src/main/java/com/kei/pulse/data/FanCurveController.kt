@@ -31,18 +31,32 @@ class FanCurveController(
     /** "Allow fan to turn off": targets may reach 0 % (duty 0 + power off); otherwise the 20 % floor holds. */
     var allowOff: Boolean = false
 
+    /** Calibrated minimum duty % to start the fan from a stop (kick-start pulse); used when [allowOff] is on. */
+    var minStartPercent: Int = FanCurve.MIN_PERCENT
+
+    /** Calibrated minimum duty % to keep a spinning fan running without stalling; used when [allowOff] is on. */
+    var minSustainPercent: Int = FanCurve.MIN_PERCENT
+
     private var appliedF: Float = FanCurve.MIN_PERCENT.toFloat()
     private var targetPercent: Int = FanCurve.MIN_PERCENT
     private var forceFull: Boolean = false
     private var poweredOff: Boolean = false // we wrote power state 0 and have not switched it back on
     private var offAtTempC: Int? = null // temp where the curve switched the fan off, for the restart hysteresis
+    private var kickstartRemainingMs: Long = 0L // remaining ms to hold [effectiveStartFloor] after starting from OFF
     @Volatile private var lastWrittenDuty: Int = -1 // -1 = nothing written yet → force the first write
 
     val appliedPercent: Int @Synchronized get() = appliedF.roundToInt()
     val isOff: Boolean @Synchronized get() = allowOff && appliedPercent == FanCurve.OFF_PERCENT
 
+    private val effectiveSustainFloor: Int
+        get() = if (allowOff) minSustainPercent.coerceIn(1, 100) else FanCurve.MIN_PERCENT
+
+    private val effectiveStartFloor: Int
+        get() = if (allowOff) minStartPercent.coerceIn(effectiveSustainFloor, 100) else FanCurve.MIN_PERCENT
+
     /** The duty the fan is meant to hold right now (0 when off). */
-    val intendedDuty: Int @Synchronized get() = if (isOff) 0 else FanCurve.percentToDuty(appliedPercent, period)
+    val intendedDuty: Int
+        @Synchronized get() = if (isOff) 0 else FanCurve.percentToDuty(appliedPercent, period, effectiveSustainFloor)
 
     /**
      * Pick the goal % for [tempC] from the curve. At/above the thermal trip, latch a snap-to-full. Once the
@@ -82,20 +96,61 @@ class FanCurveController(
     @Synchronized
     fun slew(dtMillis: Long) {
         if (forceFull) {
+            kickstartRemainingMs = 0L
             appliedF = 100f // safety: jump to full at the thermal trip, don't ramp into an overheat
         } else {
+            val sustainFloor = effectiveSustainFloor
+            val startFloor = effectiveStartFloor
             val maxStep = max(1f, slewPerSecond * dtMillis / 1000f)
-            // The fan stalls below the floor: a target in 1..19 % means the floor, and any applied % below the
-            // floor (off or mid ramp-down toward off) jumps straight to the floor when a non-zero target returns.
-            val target = (if (targetPercent in 1 until FanCurve.MIN_PERCENT) FanCurve.MIN_PERCENT else targetPercent)
-                .toFloat()
-            if (appliedF < FanCurve.MIN_PERCENT.toFloat() && target > 0f) {
-                appliedF = target.coerceAtMost(FanCurve.MIN_PERCENT.toFloat())
+            // Clamp non-zero targets below the sustain floor up to sustainFloor so the fan never stalls.
+            val target = when {
+                targetPercent == FanCurve.OFF_PERCENT && allowOff -> 0f
+                targetPercent in 1 until sustainFloor -> sustainFloor.toFloat()
+                else -> targetPercent.coerceAtLeast(sustainFloor).toFloat()
             }
-            appliedF = when {
-                target > appliedF -> (appliedF + maxStep).coerceAtMost(target)
-                target < appliedF -> (appliedF - maxStep).coerceAtLeast(target)
-                else -> appliedF
+            val wasOff = appliedF == 0f || poweredOff
+            if (wasOff) {
+                if (target > 0f) {
+                    // Starting from OFF: jump to startFloor to overcome static friction.
+                    appliedF = startFloor.toFloat()
+                    if (target < startFloor.toFloat()) {
+                        // Target is in [sustainFloor, startFloor): hold startFloor for a kick-start pulse first.
+                        kickstartRemainingMs = KICKSTART_MS
+                    } else {
+                        kickstartRemainingMs = 0L
+                        appliedF = (appliedF + maxStep).coerceAtMost(target)
+                    }
+                } else {
+                    kickstartRemainingMs = 0L
+                    appliedF = 0f
+                }
+            } else if (target == 0f) {
+                kickstartRemainingMs = 0L
+                val next = (appliedF - maxStep).coerceAtLeast(0f)
+                // Don't linger in the stall zone below sustainFloor when shutting off.
+                appliedF = if (next < sustainFloor.toFloat()) 0f else next
+            } else if (kickstartRemainingMs > 0L) {
+                if (target >= startFloor.toFloat()) {
+                    // Target climbed to/above startFloor: end kick-start and slew upward normally.
+                    kickstartRemainingMs = 0L
+                    appliedF = (appliedF + maxStep).coerceAtMost(target)
+                } else {
+                    kickstartRemainingMs = (kickstartRemainingMs - dtMillis).coerceAtLeast(0L)
+                    if (kickstartRemainingMs > 0L) {
+                        appliedF = startFloor.toFloat()
+                    } else {
+                        appliedF = (appliedF - maxStep).coerceAtLeast(target)
+                    }
+                }
+            } else {
+                if (appliedF < sustainFloor.toFloat()) {
+                    appliedF = target.coerceAtMost(sustainFloor.toFloat())
+                }
+                appliedF = when {
+                    target > appliedF -> (appliedF + maxStep).coerceAtMost(target)
+                    target < appliedF -> (appliedF - maxStep).coerceAtLeast(target)
+                    else -> appliedF
+                }
             }
         }
         if (isOff) { // OFF = duty 0 and power state 0, as SleepFan writes it
@@ -161,8 +216,9 @@ class FanCurveController(
     fun reset() {
         powerOnIfOff() // never leave the fan switched off behind a stopped session
         offAtTempC = null
-        appliedF = FanCurve.MIN_PERCENT.toFloat()
-        targetPercent = FanCurve.MIN_PERCENT
+        kickstartRemainingMs = 0L
+        appliedF = effectiveStartFloor.toFloat()
+        targetPercent = effectiveStartFloor
         forceFull = false
         lastWrittenDuty = -1
     }
@@ -172,6 +228,9 @@ class FanCurveController(
 
         /** After the curve switches the fan off, it restarts only this many °C above the switch-off temp. */
         const val OFF_HYSTERESIS_C = 3
+
+        /** Duration (ms) to hold [minStartPercent] when starting from OFF toward a lower sustain target. */
+        const val KICKSTART_MS = 1_500L
 
         /** Fan power switch (1 on / 0 off); a no-op on fans without one. */
         fun writePowerToDevice(on: Boolean) {

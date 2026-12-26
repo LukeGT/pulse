@@ -111,9 +111,9 @@ data class FanCurve(val points: List<FanCurvePoint>) {
         /** The lowest % the user may pick: [OFF_PERCENT] if they allowed the fan to turn off, else [MIN_PERCENT]. */
         fun floorFor(allowOff: Boolean): Int = if (allowOff) OFF_PERCENT else MIN_PERCENT
 
-        /** Convert a fan % (clamped to MIN..100) to a PWM duty value for the given [period]. */
-        fun percentToDuty(percent: Int, period: Int): Int =
-            (period * percent.coerceIn(MIN_PERCENT, 100)) / 100
+        /** Convert a fan % (clamped to [floor]..100) to a PWM duty value for the given [period]. */
+        fun percentToDuty(percent: Int, period: Int, floor: Int = MIN_PERCENT): Int =
+            (period * percent.coerceIn(floor.coerceIn(OFF_PERCENT, MIN_PERCENT), 100)) / 100
 
         /** Move [current] toward [target] by at most [stepPercent] — the response-smoothing lever. */
         fun easePercent(current: Int, target: Int, stepPercent: Int): Int {

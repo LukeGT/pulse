@@ -2118,6 +2118,8 @@ class ForegroundAppMonitorService : Service() {
         fanTempMissingTicks = 0
         fanCurveController.slewPerSecond = settings.fanResponseStep
         fanCurveController.allowOff = settings.allowFanOff
+        fanCurveController.minStartPercent = settings.fanMinStartPercent ?: FanCurve.MIN_PERCENT
+        fanCurveController.minSustainPercent = settings.fanMinSustainPercent ?: FanCurve.MIN_PERCENT
         // Smooth the SoC temp (EMA) before targeting so ±1–2°C sensor noise doesn't wiggle the duty.
         val rawTemp = maxOf(t.cpuTempC ?: 0, t.gpuTempC ?: 0)
         val sm = smoothedFanTempC?.let { it * 0.6f + rawTemp * 0.4f } ?: rawTemp.toFloat()
@@ -2127,11 +2129,18 @@ class ForegroundAppMonitorService : Service() {
         // AutoTDP, cascade the fan BELOW the clock-trim ceiling so it spins up first (buys GPU clocks on a hot
         // AAA game) instead of the clocks throttling while the fan idles. Otherwise the user's target.
         val effectiveCurve = settings.fanCurve.shiftedBy(settings.fanBias, FanCurve.floorFor(settings.allowFanOff))
+        val sustainFloor = if (settings.allowFanOff) {
+            (settings.fanMinSustainPercent ?: FanCurve.MIN_PERCENT).coerceIn(1, 100)
+        } else {
+            FanCurve.MIN_PERCENT
+        }
         val wishedPercent: Int = if (settings.fanSmartEnabled) {
             val targetC = if (autoTdpPackage != null)
                 AutoTuneController.autoTdpFanTargetC(settings.fanTargetTempC, autoTune.thermalCeilingC())
             else settings.fanTargetTempC
-            fanTempController.update(sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0, settings.allowFanOff)
+            fanTempController.update(
+                sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0, settings.allowFanOff, sustainFloor,
+            )
         } else if (sm.roundToInt() >= FanCurve.THERMAL_OVERRIDE_C) {
             // The curve controller forces full fan at the thermal override; say so here too, so the thermal
             // floor below can only ever RAISE the fan, never swap that forced 100 % for a lower floor.

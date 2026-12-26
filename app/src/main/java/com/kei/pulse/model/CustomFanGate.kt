@@ -45,8 +45,9 @@ object CustomFanGate {
         floorPercent: Int,
         engageTempC: Int = ENGAGE_TEMP_C,
     ): CustomFanState {
-        // OFF only exists under PULSE's drive: vendor Smart would run the fan at its floor instead.
-        val coolingWanted = if (targetPercent == FanCurve.OFF_PERCENT) {
+        // Anything below the vendor's floor (OFF or a calibrated sustain speed < 20%) only exists under PULSE's
+        // drive: vendor Smart would run the fan at its own floor instead.
+        val coolingWanted = if (targetPercent < floorPercent) {
             true
         } else if (prev.active) {
             targetPercent > floorPercent

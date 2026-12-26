@@ -121,4 +121,70 @@ class FanCalibrationTest {
         assertEquals(FanCurve.DEFAULT, silent.recommendedCurve)
         assertEquals(message, FanCalibration.fromSweep(emptyList()).message())
     }
+
+    // --- two-way startup/sustain sweep (when allowFanOff is enabled) ---
+
+    @Test fun `two-way sweep finds startup barrier with margin and lower sustain minimum`() {
+        val up = listOf(
+            FanCalibrationSample(2, 0), FanCalibrationSample(10, 0),
+            FanCalibrationSample(16, 0), FanCalibrationSample(18, 1200),
+            FanCalibrationSample(20, 1800),
+        )
+        val full = listOf(
+            FanCalibrationSample(40, 4500), FanCalibrationSample(60, 7200),
+            FanCalibrationSample(80, 9500), FanCalibrationSample(100, 12000),
+        )
+        val down = listOf(
+            FanCalibrationSample(22, 2100), FanCalibrationSample(16, 1400),
+            FanCalibrationSample(12, 950), FanCalibrationSample(10, 700),
+            FanCalibrationSample(8, 0), FanCalibrationSample(6, 0),
+        )
+        val cal = FanCalibration.fromStartupSustainSweep(up, down, full, idleTempC = 42)
+        // First reliable upward spin at 18% + 2% margin = 20%; downward stays spinning at 10% before stalling at 8%.
+        assertEquals(20, cal.minStartPercent)
+        assertEquals(10, cal.minSustainPercent)
+        assertEquals(10, cal.minSpinPercent)
+        assertEquals(12000, cal.maxRpm)
+        assertEquals(60, cal.comfortPercent)
+        assertEquals(10, cal.recommendedCurve.points.minByOrNull { it.tempC }!!.percent)
+        assertEquals(
+            "Fan calibrated: starts at 20 %, sustains down to 10 %, 60 % for everyday play.",
+            cal.message(),
+        )
+    }
+
+    @Test fun `two-way sweep ignores an isolated upward tach glitch`() {
+        val up = listOf(
+            FanCalibrationSample(6, 0),
+            FanCalibrationSample(8, 300), // single-step glitch followed by 0
+            FanCalibrationSample(10, 0),
+            FanCalibrationSample(16, 1100),
+            FanCalibrationSample(18, 1500),
+        )
+        val down = listOf(
+            FanCalibrationSample(20, 1800), FanCalibrationSample(12, 800), FanCalibrationSample(10, 0),
+        )
+        val cal = FanCalibration.fromStartupSustainSweep(up, down, listOf(FanCalibrationSample(100, 10000)))
+        assertEquals(18, cal.minStartPercent) // 16 + 2 margin, not 8 + 2
+        assertEquals(12, cal.minSustainPercent)
+    }
+
+    @Test fun `two-way sweep with unreadable tach returns null bounds and default curve`() {
+        val cal = FanCalibration.fromStartupSustainSweep(
+            upSamples = listOf(FanCalibrationSample(2, 0), FanCalibrationSample(20, 0)),
+            downSamples = listOf(FanCalibrationSample(20, 0), FanCalibrationSample(2, 0)),
+            fullSweepSamples = listOf(FanCalibrationSample(100, 0)),
+        )
+        assertEquals(null, cal.minStartPercent)
+        assertEquals(null, cal.minSustainPercent)
+        assertEquals(FanCurve.DEFAULT, cal.recommendedCurve)
+    }
+
+    @Test fun `two-way sweep records lowest step when fan never stalls`() {
+        val up = listOf(FanCalibrationSample(10, 0), FanCalibrationSample(12, 900), FanCalibrationSample(14, 1200))
+        val down = listOf(FanCalibrationSample(14, 1200), FanCalibrationSample(6, 500), FanCalibrationSample(2, 300))
+        val cal = FanCalibration.fromStartupSustainSweep(up, down, listOf(FanCalibrationSample(100, 10000)))
+        assertEquals(14, cal.minStartPercent)
+        assertEquals(2, cal.minSustainPercent)
+    }
 }

@@ -84,7 +84,6 @@ class FanTempControllerTest {
         repeat(60) { c.update(77, 78, 1.0, allowOff = true) } // still off, integral drains to 0
         assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
     }
-
     @Test fun `with allow-off switching off at error -1 zeroes integral so jitter to error 0 does not chatter`() {
         val c = controller()
         // Build up moderate integral while warm, then drop to error = -1 where out <= base (switches OFF).
@@ -92,5 +91,13 @@ class FanTempControllerTest {
         assertEquals(0, c.update(77, 78, 1.0, allowOff = true)) // error = -1 -> OFF and integral zeroed
         assertEquals(0, c.update(78, 78, 1.0, allowOff = true)) // jitter back to error = 0 -> stays OFF
         assertEquals(24, c.update(79, 78, 1.0, allowOff = true)) // error = +1 -> turns ON at 20 + 4
+    }
+
+    @Test fun `with allow-off a calibrated sustain floor lets the PI start below 20 percent`() {
+        val c = controller()
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true, minFloorPercent = 10))
+        assertEquals(14, c.update(79, 78, 1.0, allowOff = true, minFloorPercent = 10)) // 10 + 4*1
+        // With allowOff disabled, the calibrated floor is ignored and 20% holds.
+        assertEquals(20, controller().update(78, 78, 1.0, allowOff = false, minFloorPercent = 10))
     }
 }

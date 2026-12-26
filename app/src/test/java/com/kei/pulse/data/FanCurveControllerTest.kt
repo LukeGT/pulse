@@ -232,7 +232,6 @@ class FanCurveControllerTest {
         c.setTarget(35); c.slew(1000)
         assertEquals(listOf("on", "duty10000"), log)
     }
-
     @Test fun `reassertCurrentDuty writes duty 0 and power off when off, and duty when running`() {
         val log = mutableListOf<String>()
         val c = offController(log)
@@ -252,10 +251,101 @@ class FanCurveControllerTest {
         val log = mutableListOf<String>()
         val c = offController(log).apply { slewPerSecond = 10 }
         c.setTargetPercent(0)
-        c.slew(1500) // 20 -> 5 (mid ramp-down toward 0)
-        assertEquals(5, c.appliedPercent)
+        c.slew(1500) // snaps cleanly to 0 instead of lingering below the sustain floor
+        assertEquals(0, c.appliedPercent)
         c.setTargetPercent(50)
-        c.slew(1000) // jumps 5 -> 20, then slews +10 -> 30 (no wasted ticks climbing 5 -> 20)
+        c.slew(1000) // jumps 0 -> 20, then slews +10 -> 30 (no wasted ticks climbing 0 -> 20)
         assertEquals(30, c.appliedPercent)
+    }
+
+    // --- Kick-start + calibrated sustain minimum (when allowOff is enabled) ---
+
+    private fun kickstartController(
+        log: MutableList<String>,
+        allowOff: Boolean = true,
+        minStart: Int = 20,
+        minSustain: Int = 10,
+    ) = FanCurveController(
+        writeDuty = { log += "duty$it" }, readRpm = { null }, writePower = { log += if (it) "on" else "off" },
+    ).apply {
+        period = 50000
+        slewPerSecond = 20 // 6% per 300ms pass
+        this.allowOff = allowOff
+        this.minStartPercent = minStart
+        this.minSustainPercent = minSustain
+    }
+
+    @Test fun `starting from off to a low sustain target kick-starts at minStart then slews down`() {
+        val log = mutableListOf<String>()
+        val c = kickstartController(log, minStart = 20, minSustain = 10)
+        // First turn the fan off.
+        c.setTargetPercent(0); c.slew(1000)
+        assertEquals(0, c.appliedPercent)
+        log.clear()
+
+        // Request 12% (in [minSustain=10, minStart=20)): must power on and hold 20% for KICKSTART_MS (1500ms).
+        c.setTargetPercent(12)
+        c.slew(300) // triggers start from OFF -> jumps to 20%, arms 1500ms timer
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("on", "duty10000"), log)
+
+        // During the 1500ms kick-start window (4 x 300ms = 1200ms elapsed), stays at 20% with no new writes.
+        repeat(4) { c.slew(300) }
+        assertEquals(20, c.appliedPercent)
+        assertEquals(listOf("on", "duty10000"), log)
+
+        // At 1500ms elapsed, kick-start expires and slews down toward 12% (writing duty below 20%!).
+        c.slew(300) // 20 - 6 = 14% -> duty 7000
+        assertEquals(14, c.appliedPercent)
+        assertEquals("duty7000", log.last())
+        c.slew(300) // 14 - 6 -> clamped to target 12% -> duty 6000
+        assertEquals(12, c.appliedPercent)
+        assertEquals("duty6000", log.last())
+    }
+
+    @Test fun `starting from off to a target at or above minStart slews up immediately without holding`() {
+        val log = mutableListOf<String>()
+        val c = kickstartController(log, minStart = 20, minSustain = 10)
+        c.setTargetPercent(0); c.slew(1000); log.clear()
+
+        c.setTargetPercent(50)
+        c.slew(1000) // starts at 20 + 20%/s = 40%
+        assertEquals(40, c.appliedPercent)
+        assertEquals(listOf("on", "duty20000"), log)
+    }
+
+    @Test fun `already spinning fan ramps smoothly down to low sustain speed without shutting off`() {
+        val log = mutableListOf<String>()
+        val c = kickstartController(log, minStart = 20, minSustain = 10)
+        c.setTargetPercent(50); repeat(2) { c.slew(1000) } // spinning at 50%
+        assertEquals(50, c.appliedPercent)
+        log.clear()
+
+        c.setTargetPercent(12)
+        c.slew(1000) // 50 -> 30
+        assertEquals(30, c.appliedPercent)
+        c.slew(1000) // 30 -> 12
+        assertEquals(12, c.appliedPercent)
+        assertEquals("duty6000", log.last())
+        assertFalse("must never power off while ramping down to sustain speed", log.contains("off"))
+    }
+
+    @Test fun `non-zero target below minSustain clamps up to minSustain`() {
+        val log = mutableListOf<String>()
+        val c = kickstartController(log, minStart = 20, minSustain = 10)
+        c.setTargetPercent(5)
+        c.slew(1000) // from 20 down toward clamped 10
+        assertEquals(10, c.appliedPercent)
+        assertEquals(listOf("duty5000"), log)
+    }
+
+    @Test fun `with allowOff disabled calibrated minSustain is ignored and 20 percent floor holds`() {
+        val log = mutableListOf<String>()
+        val c = kickstartController(log, allowOff = false, minStart = 18, minSustain = 8)
+        c.setTargetPercent(10)
+        c.slew(1000)
+        assertEquals(FanCurve.MIN_PERCENT, c.appliedPercent)
+        assertEquals(listOf("duty10000"), log)
+        assertFalse(log.any { it == "on" || it == "off" })
     }
 }

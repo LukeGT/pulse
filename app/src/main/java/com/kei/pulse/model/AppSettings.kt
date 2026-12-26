@@ -111,6 +111,10 @@ data class AppSettings(
     val detailedLoggingEnabled: Boolean = false,
     /** Opt-in: Custom curves and Hold mode may go below the 20% vendor minimum, down to fan off (0%). */
     val allowFanOff: Boolean = false,
+    /** Calibrated minimum duty % to start the fan from a stop (null = uncalibrated; defaults to 20%). */
+    val fanMinStartPercent: Int? = null,
+    /** Calibrated minimum duty % to keep a spinning fan running (null = uncalibrated; defaults to 20%). */
+    val fanMinSustainPercent: Int? = null,
     val sleepProfileEnabled: Boolean = false,
     val sleepProfileId: String? = null,
     val hasPromptedQuickSettingsTile: Boolean = false,
