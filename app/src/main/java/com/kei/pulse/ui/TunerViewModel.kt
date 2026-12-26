@@ -947,7 +947,7 @@ class TunerViewModel(
             val cal = withContext(Dispatchers.IO) { runFanSweep(allowOff) }
             settingsStorage.persistFanCurve(cal.recommendedCurve)
             if (allowOff && cal.minStartPercent != null && cal.minSustainPercent != null) {
-                settingsStorage.persistFanCalibrationBounds(cal.minStartPercent, cal.minSustainPercent)
+                settingsStorage.persistFanCalibrationBounds(cal.minStartPercent, cal.minSustainPercent, cal.rpmModel)
             }
             _fanCalibrating.value = false
             transientMessage.value = cal.message()
@@ -982,6 +982,7 @@ class TunerViewModel(
         val upSamples = mutableListOf<FanCalibrationSample>()
         val fullSamples = mutableListOf<FanCalibrationSample>()
         val downSamples = mutableListOf<FanCalibrationSample>()
+        var maxSettledMs = 0L
 
         suspend fun stepAndSample(dir: String, pct: Int): FanCalibrationSample {
             val duty = FanCurve.percentToDuty(pct, period, floor = 1)
@@ -1010,6 +1011,7 @@ class TunerViewModel(
             val window = trace.takeLast(3).map { it.second }.sorted()
             val rpm = window[window.size / 2]
             val settledMs = trace.lastOrNull()?.first ?: 0L
+            if (settledMs > maxSettledMs) maxSettledMs = settledMs
             val actualDuty = FanCurveController.readDutyFromDevice()
             val traceStr = trace.joinToString(",") { (ms, r) -> "$ms:$r" }
             com.kei.pulse.data.PulseLog.i(
@@ -1076,8 +1078,21 @@ class TunerViewModel(
             FanCurveController.writePowerToDevice(true) // never leave the fan powered off if cancelled
             FanCurveController.externalControlActive = false
         }
-        val cal = FanCalibration.fromStartupSustainSweep(upSamples, downSamples, fullSamples, idleTemp)
+        val cal = FanCalibration.fromStartupSustainSweep(
+            upSamples, downSamples, fullSamples, idleTemp,
+            measuredSettleLagMs = maxSettledMs.takeIf { it > 0L },
+        )
         cal.stallKneeDetail?.let { com.kei.pulse.data.PulseLog.i("PulseCal", it) }
+        cal.rpmModel?.let { m ->
+            com.kei.pulse.data.PulseLog.i(
+                "PulseCal",
+                String.format(
+                    java.util.Locale.US,
+                    "rpm-model: slope=%.1f intercept=%.1f s=%.1f n=%d settleLagMs=%d",
+                    m.slope, m.intercept, m.residualStd, m.sampleCount, m.settleLagMs,
+                ),
+            )
+        }
         com.kei.pulse.data.PulseLog.i(
             "PulseCal",
             "result: minStart=${cal.minStartPercent}% minSustain=${cal.minSustainPercent}% maxRpm=${cal.maxRpm} comfort=${cal.comfortPercent}%",

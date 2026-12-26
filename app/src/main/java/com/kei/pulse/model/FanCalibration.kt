@@ -1,5 +1,6 @@
 package com.kei.pulse.model
 
+import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
@@ -10,6 +11,89 @@ import kotlin.math.sqrt
 
 /** One reading from an autocalibrate sweep: at [percent] duty the fan tach read [rpm]. */
 data class FanCalibrationSample(val percent: Int, val rpm: Int)
+
+/**
+ * Calibrated low-end linear RPM model (`rpm ≈ slope * percent + intercept`) fitted from the accepted
+ * downward sweep points, plus the empirically measured [settleLagMs] for the fan to settle after a duty step.
+ * Used for closed-loop RPM-feedback kick-start and runtime stall detection.
+ */
+@Serializable
+data class FanRpmModel(
+    val slope: Double,
+    val intercept: Double,
+    val residualStd: Double,
+    val sampleCount: Int,
+    val xMean: Double,
+    val sxx: Double,
+    val settleLagMs: Long = DEFAULT_SETTLE_LAG_MS,
+) {
+    /** Predicted RPM at [percent] duty, clamped to >= 0. */
+    fun expectedRpm(percent: Int): Double = (slope * percent + intercept).coerceAtLeast(0.0)
+
+    /**
+     * True if [rpm] is a hard stall (`<= 0`) or falls statistically below the linear curve at [percent]
+     * under a one-sided Student's t prediction interval (`p < alpha`, `df = sampleCount - 2`).
+     */
+    fun isStallOutlier(percent: Int, rpm: Int, alpha: Double = FanCalibration.KNEE_ALPHA): Boolean {
+        if (rpm <= 0) return true
+        val df = sampleCount - 2
+        if (df <= 0 || sxx <= 0.0) return false
+        val pred = expectedRpm(percent)
+        val sEff = max(residualStd, FanCalibration.TACH_NOISE_FLOOR_RPM)
+        val dx = percent.toDouble() - xMean
+        val sePred = sEff * sqrt(1.0 + 1.0 / sampleCount + (dx * dx) / sxx)
+        val tStat = (pred - rpm) / sePred
+        return FanCalibration.studentTSurvival(tStat, df) < alpha
+    }
+
+    /** Compute `(predictedRpm, tStat, pVal, df)` for diagnostics, or null if underdetermined. */
+    internal fun evaluatePoint(percent: Int, rpm: Int): PointStats? {
+        val df = sampleCount - 2
+        if (df <= 0 || sxx <= 0.0) return null
+        val pred = expectedRpm(percent)
+        val sEff = max(residualStd, FanCalibration.TACH_NOISE_FLOOR_RPM)
+        val dx = percent.toDouble() - xMean
+        val sePred = sEff * sqrt(1.0 + 1.0 / sampleCount + (dx * dx) / sxx)
+        val tStat = (pred - rpm) / sePred
+        val pVal = FanCalibration.studentTSurvival(tStat, df)
+        return PointStats(pred, tStat, pVal, df)
+    }
+
+    internal data class PointStats(val pred: Double, val tStat: Double, val pVal: Double, val df: Int)
+
+    companion object {
+        const val DEFAULT_SETTLE_LAG_MS = 1_500L
+        const val MIN_SETTLE_LAG_MS = 1_200L
+        const val MAX_SETTLE_LAG_MS = 4_000L
+
+        /** Fit OLS linear model to [points]; returns null if fewer than 4 points or zero x-variance. */
+        fun fit(points: List<FanCalibrationSample>, settleLagMs: Long = DEFAULT_SETTLE_LAG_MS): FanRpmModel? {
+            val n = points.size
+            if (n < FanCalibration.MIN_REGRESSION_POINTS) return null
+            val xMean = points.sumOf { it.percent.toDouble() } / n
+            val yMean = points.sumOf { it.rpm.toDouble() } / n
+            val sxx = points.sumOf { val dx = it.percent - xMean; dx * dx }
+            if (sxx <= 0.0) return null
+            val sxy = points.sumOf { (it.percent - xMean) * (it.rpm - yMean) }
+            val slope = sxy / sxx
+            val intercept = yMean - slope * xMean
+            val sse = points.sumOf {
+                val r = it.rpm - (intercept + slope * it.percent)
+                r * r
+            }
+            val s = sqrt(sse / (n - 2))
+            return FanRpmModel(
+                slope = slope,
+                intercept = intercept,
+                residualStd = s,
+                sampleCount = n,
+                xMean = xMean,
+                sxx = sxx,
+                settleLagMs = settleLagMs.coerceIn(MIN_SETTLE_LAG_MS, MAX_SETTLE_LAG_MS),
+            )
+        }
+    }
+}
 
 /**
  * Result of an EVGA-style fan autocalibrate. The editor sweeps the duty from low→100% (settling at each
@@ -31,6 +115,8 @@ data class FanCalibration(
     val minSustainPercent: Int? = null,
     /** Diagnostic note when statistical stall-knee rejection stopped the downward sweep early (logged in PulseCal). */
     val stallKneeDetail: String? = null,
+    /** Calibrated low-end linear RPM model (null if uncalibrated or < 4 accepted downward points). */
+    val rpmModel: FanRpmModel? = null,
 ) {
     /**
      * What to tell the user. The fan's levels, not its RPM: the sensor is too unreliable to quote. A sweep it read
@@ -101,6 +187,7 @@ data class FanCalibration(
             downSamples: List<FanCalibrationSample>,
             fullSweepSamples: List<FanCalibrationSample> = emptyList(),
             idleTempC: Int? = null,
+            measuredSettleLagMs: Long? = null,
         ): FanCalibration {
             val allHigh = (upSamples + fullSweepSamples).sortedBy { it.percent }
             val maxRpm = (allHigh + downSamples).maxOfOrNull { it.rpm } ?: 0
@@ -126,42 +213,21 @@ data class FanCalibration(
             var kneeDetail: String? = null
             for (sample in downDesc) {
                 if (sample.rpm <= 0) break
-                if (accepted.size >= MIN_REGRESSION_POINTS) {
-                    val n = accepted.size
-                    val xMean = accepted.sumOf { it.percent.toDouble() } / n
-                    val yMean = accepted.sumOf { it.rpm.toDouble() } / n
-                    val sxx = accepted.sumOf { val dx = it.percent - xMean; dx * dx }
-                    if (sxx > 0.0) {
-                        val sxy = accepted.sumOf { (it.percent - xMean) * (it.rpm - yMean) }
-                        val slope = sxy / sxx
-                        val intercept = yMean - slope * xMean
-                        val sse = accepted.sumOf {
-                            val r = it.rpm - (intercept + slope * it.percent)
-                            r * r
-                        }
-                        val df = n - 2
-                        val s = sqrt(sse / df)
-                        val sEff = max(s, TACH_NOISE_FLOOR_RPM)
-                        val x = sample.percent.toDouble()
-                        val pred = intercept + slope * x
-                        val dx = x - xMean
-                        val sePred = sEff * sqrt(1.0 + 1.0 / n + (dx * dx) / sxx)
-                        val tStat = (pred - sample.rpm) / sePred
-                        val pVal = studentTSurvival(tStat, df)
-                        if (pVal < KNEE_ALPHA) {
-                            kneeDetail = String.format(
-                                Locale.US,
-                                "knee-reject: pct=%d rpm=%d pred=%.0f t=%.2f p=%.6f df=%d",
-                                sample.percent, sample.rpm, pred, tStat, pVal, df,
-                            )
-                            break
-                        }
-                    }
+                val stats = FanRpmModel.fit(accepted)?.evaluatePoint(sample.percent, sample.rpm)
+                if (stats != null && stats.pVal < KNEE_ALPHA) {
+                    kneeDetail = String.format(
+                        Locale.US,
+                        "knee-reject: pct=%d rpm=%d pred=%.0f t=%.2f p=%.6f df=%d",
+                        sample.percent, sample.rpm, stats.pred, stats.tStat, stats.pVal, stats.df,
+                    )
+                    break
                 }
                 accepted += sample
             }
             val lastSpinning = accepted.lastOrNull()?.percent
             val minSustain = (lastSpinning ?: minStart).coerceIn(1, minStart)
+            val settleLag = measuredSettleLagMs ?: FanRpmModel.DEFAULT_SETTLE_LAG_MS
+            val rpmModel = FanRpmModel.fit(accepted, settleLag)
 
             val comfort = (allHigh.firstOrNull { it.rpm >= COMFORT_RPM_FRACTION * maxRpm }?.percent
                 ?: allHigh.lastOrNull()?.percent ?: 50)
@@ -175,17 +241,18 @@ data class FanCalibration(
                 minStartPercent = minStart,
                 minSustainPercent = minSustain,
                 stallKneeDetail = kneeDetail,
+                rpmModel = rpmModel,
             )
         }
 
         /** Minimum accepted downward points before running OLS stall-knee detection. */
-        private const val MIN_REGRESSION_POINTS = 4
+        internal const val MIN_REGRESSION_POINTS = 4
 
         /** Half a 300 RPM tach quantization step: prevents division by zero on colinear points. */
-        private const val TACH_NOISE_FLOOR_RPM = 150.0
+        internal const val TACH_NOISE_FLOOR_RPM = 150.0
 
         /** One-sided Student's t significance level for rejecting a stall-knee point. */
-        private const val KNEE_ALPHA = 0.01
+        internal const val KNEE_ALPHA = 0.01
 
         /**
          * Exact one-sided upper tail `P(T >= t)` for Student's t-distribution with [df] degrees of freedom,

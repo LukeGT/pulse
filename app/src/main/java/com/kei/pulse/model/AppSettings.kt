@@ -115,6 +115,8 @@ data class AppSettings(
     val fanMinStartPercent: Int? = null,
     /** Calibrated minimum duty % to keep a spinning fan running (null = uncalibrated; defaults to 20%). */
     val fanMinSustainPercent: Int? = null,
+    /** Calibrated low-end linear RPM model + settle lag for closed-loop kick-start and stall detection. */
+    val fanRpmModel: FanRpmModel? = null,
     val sleepProfileEnabled: Boolean = false,
     val sleepProfileId: String? = null,
     val hasPromptedQuickSettingsTile: Boolean = false,

@@ -1,7 +1,9 @@
 package com.kei.pulse.data
 
+import com.kei.pulse.model.FanCalibrationSample
 import com.kei.pulse.model.FanCurve
 import com.kei.pulse.model.FanCurvePoint
+import com.kei.pulse.model.FanRpmModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -347,5 +349,180 @@ class FanCurveControllerTest {
         assertEquals(FanCurve.MIN_PERCENT, c.appliedPercent)
         assertEquals(listOf("duty10000"), log)
         assertFalse(log.any { it == "on" || it == "off" })
+    }
+
+    // --- Closed-loop RPM-feedback kick-start & runtime stall detector ---
+
+    private fun odinRpmModel(settleLagMs: Long = 1_200L): FanRpmModel = FanRpmModel.fit(
+        listOf(
+            FanCalibrationSample(20, 4800), FanCalibrationSample(18, 4500), FanCalibrationSample(16, 4200),
+            FanCalibrationSample(14, 3600), FanCalibrationSample(12, 3300), FanCalibrationSample(10, 2700),
+            FanCalibrationSample(8, 2100), FanCalibrationSample(6, 1800),
+        ),
+        settleLagMs = settleLagMs,
+    )!!
+
+    @Test fun `closed-loop kick exits immediately once liveRpm reaches expectedRpm for minSustain even when target is higher`() {
+        val log = mutableListOf<String>()
+        val calLogs = mutableListOf<String>()
+        var liveRpm: Int? = 0
+        val model = odinRpmModel()
+        val c = FanCurveController(
+            writeDuty = { log += "duty$it" }, readRpm = { liveRpm }, writePower = { log += if (it) "on" else "off" },
+        ).apply {
+            period = 50000
+            slewPerSecond = 20
+            allowOff = true
+            minStartPercent = 12
+            minSustainPercent = 6
+            rpmModel = model
+            onLog = { calLogs += it }
+        }
+        // Start from OFF.
+        c.setTargetPercent(0); c.slew(1000); log.clear()
+
+        // Request 10% (> minSustain=6%; expectedRpm(6) ~ 1700, expectedRpm(10) ~ 2600): enters kick at 12%.
+        c.setTargetPercent(10)
+        c.slew(120)
+        assertTrue(c.isKicking)
+        assertEquals(12, c.appliedPercent)
+
+        // Still below expectedRpm(minSustain=6) (~1700 RPM): stays in kick.
+        liveRpm = 1200
+        c.slew(120)
+        assertTrue(c.isKicking)
+        assertEquals(12, c.appliedPercent)
+
+        // Reaches 1800 RPM >= expectedRpm(minSustain=6) (still < expectedRpm(10)): exits kick IMMEDIATELY to 10%!
+        liveRpm = 1800
+        c.slew(120)
+        assertFalse(c.isKicking)
+        assertEquals(10, c.appliedPercent)
+        assertEquals("duty5000", log.last())
+        assertTrue(calLogs.any { it.contains("kick-exit: reason=rpm") })
+    }
+
+    @Test fun `closed-loop kick falls back to 1500ms timer when tach returns null`() {
+        val log = mutableListOf<String>()
+        val c = FanCurveController(
+            writeDuty = { log += "duty$it" }, readRpm = { null }, writePower = { log += if (it) "on" else "off" },
+        ).apply {
+            period = 50000; slewPerSecond = 20; allowOff = true
+            minStartPercent = 12; minSustainPercent = 6; rpmModel = odinRpmModel()
+        }
+        c.setTargetPercent(0); c.slew(1000); log.clear()
+        c.setTargetPercent(8)
+        c.slew(300) // enters kick
+        repeat(4) { c.slew(300) } // 1200ms elapsed: still kicking
+        assertTrue(c.isKicking)
+        c.slew(300) // 1500ms elapsed: timer fallback exits kick
+        assertFalse(c.isKicking)
+        assertTrue(c.appliedPercent < 12)
+    }
+
+    @Test fun `closed-loop kick respects 3000ms safety timeout when tach stays at 0`() {
+        val calLogs = mutableListOf<String>()
+        val c = FanCurveController(
+            writeDuty = {}, readRpm = { 0 }, writePower = {},
+        ).apply {
+            period = 50000; slewPerSecond = 20; allowOff = true
+            minStartPercent = 12; minSustainPercent = 6; rpmModel = odinRpmModel()
+            onLog = { calLogs += it }
+        }
+        c.setTargetPercent(0); c.slew(1000)
+        c.setTargetPercent(8)
+        c.slew(300) // enters kick
+        repeat(9) { c.slew(300) } // 2700ms elapsed: still kicking
+        assertTrue(c.isKicking)
+        c.slew(300) // 3000ms elapsed: safety timeout exits kick
+        assertFalse(c.isKicking)
+        assertTrue(calLogs.any { it.contains("kick-exit: reason=timeout") })
+    }
+
+    @Test fun `stall detector ignores settle lag and 1-or-2 transient glitches`() {
+        var liveRpm: Int? = 2100
+        val raised = mutableListOf<Int>()
+        val c = FanCurveController(
+            writeDuty = {}, readRpm = { liveRpm }, writePower = {},
+        ).apply {
+            period = 50000; slewPerSecond = 100; allowOff = true
+            minStartPercent = 12; minSustainPercent = 6; rpmModel = odinRpmModel(settleLagMs = 1_200L)
+            onMinSustainRaised = { raised += it }
+        }
+        c.setTargetPercent(8)
+        c.slew(300) // duty changes 20 -> 8, steadyMs resets to 0
+
+        // During settleLagMs (3 x 300 = 900ms < 1200ms), even 0 RPM must NOT trigger stall.
+        liveRpm = 0
+        repeat(3) { c.slew(300) }
+        assertTrue("must not trigger during settle lag", raised.isEmpty())
+
+        // Past settleLagMs (1200ms), 2 failing ticks followed by a normal reading resets the streak.
+        c.slew(300) // steadyMs = 1200 -> fail #1
+        c.slew(300) // fail #2
+        liveRpm = 2100
+        c.slew(300) // normal -> resets streak to 0
+        liveRpm = 0
+        c.slew(300) // fail #1
+        c.slew(300) // fail #2
+        assertTrue("must not trigger on fewer than 3 consecutive failing ticks", raised.isEmpty())
+        assertEquals(6, c.minSustainPercent)
+    }
+
+    @Test fun `stall detector triggers after 3 consecutive failing ticks and turns off when target is below new floor`() {
+        val log = mutableListOf<String>()
+        val raised = mutableListOf<Int>()
+        var liveRpm: Int? = 2100
+        val c = FanCurveController(
+            writeDuty = { log += "duty$it" }, readRpm = { liveRpm }, writePower = { log += if (it) "on" else "off" },
+        ).apply {
+            period = 50000; slewPerSecond = 100; allowOff = true
+            minStartPercent = 12; minSustainPercent = 6; rpmModel = odinRpmModel(settleLagMs = 1_200L)
+            onMinSustainRaised = { raised += it }
+        }
+        c.setTargetPercent(8)
+        c.slew(300) // moves to 8%, steadyMs = 0
+        repeat(4) { c.slew(300) } // steadyMs = 1200ms, spinning normally at 2100 RPM
+
+        // Fan stalls at 8% for 3 consecutive ticks -> newMinSustain = 10%, target (8) < 10 -> turns OFF!
+        liveRpm = 0
+        c.slew(300) // fail #1
+        c.slew(300) // fail #2
+        assertEquals(6, c.minSustainPercent)
+        c.slew(300) // fail #3 -> stall confirmed!
+        assertEquals(listOf(10), raised)
+        assertEquals(10, c.minSustainPercent)
+        assertEquals(0, c.appliedPercent)
+        assertTrue(log.contains("off"))
+        // Subsequent slew stays OFF until a higher target is commanded.
+        c.slew(300)
+        assertEquals(0, c.appliedPercent)
+    }
+
+    @Test fun `stall detector re-kicks immediately when target is at or above new minSustain`() {
+        val log = mutableListOf<String>()
+        val raised = mutableListOf<Int>()
+        var liveRpm: Int? = 3300 // normal RPM at 12%
+        val c = FanCurveController(
+            writeDuty = { log += "duty$it" }, readRpm = { liveRpm }, writePower = { log += if (it) "on" else "off" },
+        ).apply {
+            period = 50000; slewPerSecond = 100; allowOff = true
+            minStartPercent = 12; minSustainPercent = 6; rpmModel = odinRpmModel(settleLagMs = 1_200L)
+            onMinSustainRaised = { raised += it }
+        }
+        c.setTargetPercent(12)
+        c.slew(300) // moves to 12% (== minStart)
+        repeat(4) { c.slew(300) } // settled at 12% spinning normally at 3300 RPM
+        assertTrue(raised.isEmpty())
+        log.clear()
+
+        // Stall at 12% (minStart=12 -> newMinSustain = (12+2).coerceAtMost(12) = 12, target 12 >= 12 -> re-kicks!)
+        liveRpm = 0
+        c.slew(300); c.slew(300); c.slew(300)
+        assertEquals(listOf(12), raised)
+        assertEquals(12, c.minSustainPercent)
+        assertTrue("must enter kick-start to recover spin", c.isKicking)
+        assertEquals(12, c.appliedPercent)
+        assertFalse("must not power off when target >= newMinSustain", log.contains("off"))
     }
 }

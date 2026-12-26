@@ -1,7 +1,9 @@
 package com.kei.pulse.data
 
 import com.kei.pulse.model.FanCurve
+import com.kei.pulse.model.FanRpmModel
 import com.kei.pulse.root.RootSupport
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -37,15 +39,29 @@ class FanCurveController(
     /** Calibrated minimum duty % to keep a spinning fan running without stalling; used when [allowOff] is on. */
     var minSustainPercent: Int = FanCurve.MIN_PERCENT
 
+    /** Calibrated low-end linear RPM model; enables closed-loop kick-start and runtime stall detection. */
+    var rpmModel: FanRpmModel? = null
+
+    /** Optional callback invoked when runtime stall detection raises [minSustainPercent]. */
+    var onMinSustainRaised: ((Int) -> Unit)? = null
+
+    /** Optional diagnostic logger for kick-start / stall events. */
+    var onLog: ((String) -> Unit)? = null
+
     private var appliedF: Float = FanCurve.MIN_PERCENT.toFloat()
     private var targetPercent: Int = FanCurve.MIN_PERCENT
     private var forceFull: Boolean = false
     private var poweredOff: Boolean = false // we wrote power state 0 and have not switched it back on
     private var offAtTempC: Int? = null // temp where the curve switched the fan off, for the restart hysteresis
-    private var kickstartRemainingMs: Long = 0L // remaining ms to hold [effectiveStartFloor] after starting from OFF
+    private var kickActive: Boolean = false // true while holding [effectiveStartFloor] after starting from OFF
+    private var kickElapsedMs: Long = 0L
+    private var steadyDutyPercent: Int = -1
+    private var steadyMs: Long = 0L
+    private var consecutiveStallTicks: Int = 0
     @Volatile private var lastWrittenDuty: Int = -1 // -1 = nothing written yet → force the first write
 
     val appliedPercent: Int @Synchronized get() = appliedF.roundToInt()
+    val isKicking: Boolean @Synchronized get() = kickActive
     val isOff: Boolean @Synchronized get() = allowOff && appliedPercent == FanCurve.OFF_PERCENT
 
     private val effectiveSustainFloor: Int
@@ -96,7 +112,8 @@ class FanCurveController(
     @Synchronized
     fun slew(dtMillis: Long) {
         if (forceFull) {
-            kickstartRemainingMs = 0L
+            kickActive = false
+            kickElapsedMs = 0L
             appliedF = 100f // safety: jump to full at the thermal trip, don't ramp into an overheat
         } else {
             val sustainFloor = effectiveSustainFloor
@@ -114,32 +131,76 @@ class FanCurveController(
                     // Starting from OFF: jump to startFloor to overcome static friction.
                     appliedF = startFloor.toFloat()
                     if (target < startFloor.toFloat()) {
-                        // Target is in [sustainFloor, startFloor): hold startFloor for a kick-start pulse first.
-                        kickstartRemainingMs = KICKSTART_MS
+                        // Target is in [sustainFloor, startFloor): enter kick-start at startFloor.
+                        kickActive = true
+                        kickElapsedMs = 0L
+                        consecutiveStallTicks = 0
+                        steadyMs = 0L
+                        onLog?.invoke(
+                            "kick-start: start=$startFloor% target=${target.roundToInt()}% mode=${if (rpmModel != null) "rpm" else "timer"}",
+                        )
                     } else {
-                        kickstartRemainingMs = 0L
+                        kickActive = false
+                        kickElapsedMs = 0L
                         appliedF = (appliedF + maxStep).coerceAtMost(target)
                     }
                 } else {
-                    kickstartRemainingMs = 0L
+                    kickActive = false
+                    kickElapsedMs = 0L
                     appliedF = 0f
                 }
             } else if (target == 0f) {
-                kickstartRemainingMs = 0L
+                kickActive = false
+                kickElapsedMs = 0L
                 val next = (appliedF - maxStep).coerceAtLeast(0f)
                 // Don't linger in the stall zone below sustainFloor when shutting off.
                 appliedF = if (next < sustainFloor.toFloat()) 0f else next
-            } else if (kickstartRemainingMs > 0L) {
+            } else if (kickActive) {
                 if (target >= startFloor.toFloat()) {
                     // Target climbed to/above startFloor: end kick-start and slew upward normally.
-                    kickstartRemainingMs = 0L
+                    kickActive = false
+                    kickElapsedMs = 0L
                     appliedF = (appliedF + maxStep).coerceAtMost(target)
                 } else {
-                    kickstartRemainingMs = (kickstartRemainingMs - dtMillis).coerceAtLeast(0L)
-                    if (kickstartRemainingMs > 0L) {
-                        appliedF = startFloor.toFloat()
-                    } else {
+                    kickElapsedMs += dtMillis
+                    val model = rpmModel
+                    val targetPct = target.roundToInt()
+                    if (model != null) {
+                        val liveRpm = readRpm()
+                        if (liveRpm != null) {
+                            val sustainRpm = model.expectedRpm(sustainFloor)
+                            if (liveRpm > 0 && liveRpm >= sustainRpm) {
+                                // Closed-loop exit: fan cleared static friction and reached sustain RPM — hand off immediately.
+                                kickActive = false
+                                appliedF = target
+                                onLog?.invoke(
+                                    "kick-exit: reason=rpm elapsedMs=$kickElapsedMs liveRpm=$liveRpm sustainRpm=${sustainRpm.roundToInt()} minSustain=$sustainFloor% target=$targetPct%",
+                                )
+                            } else if (kickElapsedMs >= KICKSTART_TIMEOUT_MS) {
+                                // Safety timeout so a dead/stuck tach can never wedge kick forever.
+                                kickActive = false
+                                appliedF = (appliedF - maxStep).coerceAtLeast(target)
+                                onLog?.invoke(
+                                    "kick-exit: reason=timeout elapsedMs=$kickElapsedMs liveRpm=$liveRpm target=$targetPct%",
+                                )
+                            } else {
+                                appliedF = startFloor.toFloat()
+                            }
+                        } else if (kickElapsedMs >= KICKSTART_MS) {
+                            // Unreadable tach: fall back to the blind timer.
+                            kickActive = false
+                            appliedF = (appliedF - maxStep).coerceAtLeast(target)
+                            onLog?.invoke(
+                                "kick-exit: reason=timer-fallback elapsedMs=$kickElapsedMs target=$targetPct%",
+                            )
+                        } else {
+                            appliedF = startFloor.toFloat()
+                        }
+                    } else if (kickElapsedMs >= KICKSTART_MS) {
+                        kickActive = false
                         appliedF = (appliedF - maxStep).coerceAtLeast(target)
+                    } else {
+                        appliedF = startFloor.toFloat()
                     }
                 }
             } else {
@@ -153,6 +214,11 @@ class FanCurveController(
                 }
             }
         }
+        applyOutput()
+        checkRuntimeStall(dtMillis)
+    }
+
+    private fun applyOutput() {
         if (isOff) { // OFF = duty 0 and power state 0, as SleepFan writes it
             if (lastWrittenDuty != 0) { writeDuty(0); lastWrittenDuty = 0 }
             if (!poweredOff) { writePower(false); poweredOff = true }
@@ -164,6 +230,57 @@ class FanCurveController(
             writeDuty(duty)
             lastWrittenDuty = duty
         }
+    }
+
+    private fun checkRuntimeStall(dtMillis: Long) {
+        val model = rpmModel
+        if (!allowOff || isOff || kickActive || forceFull || model == null) {
+            steadyDutyPercent = if (isOff) 0 else appliedPercent
+            steadyMs = 0L
+            consecutiveStallTicks = 0
+            return
+        }
+        val currentDuty = appliedPercent
+        if (steadyDutyPercent < 0 || abs(currentDuty - steadyDutyPercent) >= 1) {
+            steadyDutyPercent = currentDuty
+            steadyMs = 0L
+            consecutiveStallTicks = 0
+            return
+        }
+        steadyMs += dtMillis
+        if (steadyMs < model.settleLagMs) return
+        val liveRpm = readRpm() ?: return
+        if (!model.isStallOutlier(currentDuty, liveRpm)) {
+            consecutiveStallTicks = 0
+            return
+        }
+        consecutiveStallTicks++
+        if (consecutiveStallTicks < STALL_CONFIRM_TICKS) return
+
+        // Confirmed stall: raise minSustainPercent and either turn OFF or immediately re-kick.
+        val startFloor = effectiveStartFloor
+        val newMinSustain = (currentDuty + STALL_RAISE_STEP_PERCENT).coerceAtMost(startFloor)
+        val expectedRpm = model.expectedRpm(currentDuty).roundToInt()
+        minSustainPercent = newMinSustain
+        onMinSustainRaised?.invoke(newMinSustain)
+        consecutiveStallTicks = 0
+        steadyMs = 0L
+        onLog?.invoke(
+            "stall-detected: duty=$currentDuty% rpm=$liveRpm expectedRpm=$expectedRpm newMinSustain=$newMinSustain% target=$targetPercent%",
+        )
+        if (targetPercent < newMinSustain) {
+            targetPercent = FanCurve.OFF_PERCENT
+            appliedF = 0f
+            kickActive = false
+            kickElapsedMs = 0L
+            steadyDutyPercent = 0
+        } else {
+            appliedF = startFloor.toFloat()
+            kickActive = true
+            kickElapsedMs = 0L
+            steadyDutyPercent = startFloor
+        }
+        applyOutput()
     }
 
     private fun powerOnIfOff() {
@@ -216,7 +333,11 @@ class FanCurveController(
     fun reset() {
         powerOnIfOff() // never leave the fan switched off behind a stopped session
         offAtTempC = null
-        kickstartRemainingMs = 0L
+        kickActive = false
+        kickElapsedMs = 0L
+        steadyDutyPercent = -1
+        steadyMs = 0L
+        consecutiveStallTicks = 0
         appliedF = effectiveStartFloor.toFloat()
         targetPercent = effectiveStartFloor
         forceFull = false
@@ -229,8 +350,17 @@ class FanCurveController(
         /** After the curve switches the fan off, it restarts only this many °C above the switch-off temp. */
         const val OFF_HYSTERESIS_C = 3
 
-        /** Duration (ms) to hold [minStartPercent] when starting from OFF toward a lower sustain target. */
+        /** Fallback duration (ms) to hold [minStartPercent] when no RPM model or tach is available. */
         const val KICKSTART_MS = 1_500L
+
+        /** Safety timeout (ms) for closed-loop kick-start so a dead/stuck tach can never wedge kick forever. */
+        const val KICKSTART_TIMEOUT_MS = 3_000L
+
+        /** Consecutive steady stall-outlier ticks required before confirming a runtime stall. */
+        const val STALL_CONFIRM_TICKS = 3
+
+        /** Step (%) added to the stalled duty when runtime stall detection raises [minSustainPercent]. */
+        const val STALL_RAISE_STEP_PERCENT = 2
 
         /** Fan power switch (1 on / 0 off); a no-op on fans without one. */
         fun writePowerToDevice(on: Boolean) {

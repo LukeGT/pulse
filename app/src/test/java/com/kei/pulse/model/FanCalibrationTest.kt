@@ -282,4 +282,27 @@ class FanCalibrationTest {
         assertEquals(0.5, FanCalibration.studentTSurvival(0.0, 6), 1e-9)
         assertEquals(0.95, FanCalibration.studentTSurvival(-1.94318028, 6), 1e-5)
     }
+
+    // --- FanRpmModel ---
+
+    @Test fun `FanRpmModel expectedRpm and isStallOutlier classify normal, low-side outlier, and zero rpm`() {
+        val points = listOf(
+            FanCalibrationSample(20, 4800), FanCalibrationSample(18, 4500), FanCalibrationSample(16, 4200),
+            FanCalibrationSample(14, 3600), FanCalibrationSample(12, 3300), FanCalibrationSample(10, 2700),
+            FanCalibrationSample(8, 2100), FanCalibrationSample(6, 1800),
+        )
+        val model = FanRpmModel.fit(points, settleLagMs = 1_100L)!!
+        // settleLagMs clamped to [1200, 4000]
+        assertEquals(FanRpmModel.MIN_SETTLE_LAG_MS, model.settleLagMs)
+        assertEquals(8, model.sampleCount)
+        assertTrue("expectedRpm(8) ~ 2250", model.expectedRpm(8) in 2000.0..2500.0)
+        // Normal spinning point is NOT an outlier.
+        assertEquals(false, model.isStallOutlier(8, 2100))
+        // Hard stall (0 RPM) is always an outlier.
+        assertEquals(true, model.isStallOutlier(8, 0))
+        // Severe low-side drop (300 RPM at 4% where expected ~1250) is an outlier.
+        assertEquals(true, model.isStallOutlier(4, 300))
+        // Fewer than 4 points returns null.
+        assertEquals(null, FanRpmModel.fit(points.take(3)))
+    }
 }
