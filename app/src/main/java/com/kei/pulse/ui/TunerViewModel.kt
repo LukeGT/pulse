@@ -983,29 +983,38 @@ class TunerViewModel(
         val fullSamples = mutableListOf<FanCalibrationSample>()
         val downSamples = mutableListOf<FanCalibrationSample>()
 
-        suspend fun stepAndSample(dir: String, pct: Int, settleMs: Long): FanCalibrationSample {
+        suspend fun stepAndSample(dir: String, pct: Int): FanCalibrationSample {
             val duty = FanCurve.percentToDuty(pct, period, floor = 1)
+            val startMs = android.os.SystemClock.elapsedRealtime()
             FanCurveController.writeDutyToDevice(duty)
-            val half = settleMs / 2
-            delay(half)
+            delay(FAN_CAL_INITIAL_SETTLE_MS)
             // Guard against vendor fan daemon overriding the duty node mid-sweep.
             val midDuty = FanCurveController.readDutyFromDevice()
             if (midDuty != null && midDuty != duty) {
                 fanController.ensureManualMode(duty)
                 FanCurveController.writeDutyToDevice(duty)
             }
-            delay((settleMs - half).coerceAtLeast(700L))
-            // Sample tach 3 times spaced 120 ms apart and take max to ignore transient 0-glitches on gpio5_pwm2.
-            var rpm = 0
-            repeat(3) { idx ->
+            val trace = mutableListOf<Pair<Long, Int>>()
+            while (true) {
+                val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
                 val r = FanCurveController.readRpmFromDevice() ?: 0
-                if (r > rpm) rpm = r
-                if (idx < 2) delay(120L)
+                trace += elapsedMs to r
+                if (trace.size >= 3 && elapsedMs >= FAN_CAL_MIN_SETTLE_MS) {
+                    val last3 = trace.takeLast(3).map { it.second }
+                    if (last3.max() - last3.min() <= FAN_CAL_SETTLE_TOLERANCE_RPM) break
+                }
+                if (elapsedMs >= FAN_CAL_MAX_SETTLE_MS) break
+                delay(FAN_CAL_POLL_MS)
             }
+            // Median of the last 3 readings rejects any single transient 0-glitch without biasing high.
+            val window = trace.takeLast(3).map { it.second }.sorted()
+            val rpm = window[window.size / 2]
+            val settledMs = trace.lastOrNull()?.first ?: 0L
             val actualDuty = FanCurveController.readDutyFromDevice()
+            val traceStr = trace.joinToString(",") { (ms, r) -> "$ms:$r" }
             com.kei.pulse.data.PulseLog.i(
                 "PulseCal",
-                "dir=$dir pct=$pct duty=$duty actualDuty=$actualDuty rpm=$rpm",
+                "dir=$dir pct=$pct duty=$duty actualDuty=$actualDuty rpm=$rpm settledMs=$settledMs trace=$traceStr",
             )
             return FanCalibrationSample(pct, rpm)
         }
@@ -1031,7 +1040,7 @@ class TunerViewModel(
             var consecutiveSpin = 0
             var detectedStart: Int? = null
             for (pct in FAN_CAL_UP_MIN..FAN_CAL_UP_MAX step FAN_CAL_FINE_STEP) {
-                val sample = stepAndSample("up", pct, FAN_CAL_UP_SETTLE_MS)
+                val sample = stepAndSample("up", pct)
                 upSamples += sample
                 if (sample.rpm > 0) {
                     consecutiveSpin++
@@ -1045,7 +1054,7 @@ class TunerViewModel(
 
             // Phase 2: upper-range points for maxRpm / comfortPercent (also ensures the fan is spun up).
             for (pct in FAN_CAL_HIGH_STEPS) {
-                fullSamples += stepAndSample("high", pct, FAN_CALIBRATION_SETTLE_MS)
+                fullSamples += stepAndSample("high", pct)
             }
 
             // Phase 3: settle at a low spinning speed, then sweep downward in 2% steps to find the stall speed.
@@ -1054,7 +1063,7 @@ class TunerViewModel(
             delay(FAN_CAL_DOWN_SETTLE_MS)
             var consecutiveStop = 0
             for (pct in startDown downTo FAN_CAL_UP_MIN step FAN_CAL_FINE_STEP) {
-                val sample = stepAndSample("down", pct, FAN_CAL_DOWN_SETTLE_MS)
+                val sample = stepAndSample("down", pct)
                 downSamples += sample
                 if (sample.rpm <= 0) {
                     consecutiveStop++
@@ -1068,6 +1077,7 @@ class TunerViewModel(
             FanCurveController.externalControlActive = false
         }
         val cal = FanCalibration.fromStartupSustainSweep(upSamples, downSamples, fullSamples, idleTemp)
+        cal.stallKneeDetail?.let { com.kei.pulse.data.PulseLog.i("PulseCal", it) }
         com.kei.pulse.data.PulseLog.i(
             "PulseCal",
             "result: minStart=${cal.minStartPercent}% minSustain=${cal.minSustainPercent}% maxRpm=${cal.maxRpm} comfort=${cal.comfortPercent}%",
@@ -1572,7 +1582,11 @@ class TunerViewModel(
         private const val FAN_CAL_UP_MIN = 2
         private const val FAN_CAL_UP_MAX = 40
         private const val FAN_CAL_FINE_STEP = 2
-        private const val FAN_CAL_UP_SETTLE_MS = 1_200L
+        private const val FAN_CAL_INITIAL_SETTLE_MS = 600L
+        private const val FAN_CAL_POLL_MS = 250L
+        private const val FAN_CAL_MIN_SETTLE_MS = 1_100L
+        private const val FAN_CAL_MAX_SETTLE_MS = 4_000L
+        private const val FAN_CAL_SETTLE_TOLERANCE_RPM = 300
         private const val FAN_CAL_DOWN_SETTLE_MS = 1_500L
         private val FAN_CAL_HIGH_STEPS = listOf(40, 60, 80, 100)
 

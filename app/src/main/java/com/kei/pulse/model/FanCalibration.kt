@@ -1,6 +1,12 @@
 package com.kei.pulse.model
 
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** One reading from an autocalibrate sweep: at [percent] duty the fan tach read [rpm]. */
 data class FanCalibrationSample(val percent: Int, val rpm: Int)
@@ -21,8 +27,10 @@ data class FanCalibration(
     val recommendedCurve: FanCurve,
     /** Calibrated minimum duty % to start the fan from a stop (includes [START_MARGIN_PERCENT] safety margin). */
     val minStartPercent: Int? = null,
-    /** Calibrated minimum duty % to keep an already-spinning fan running (one step above stall). */
+    /** Calibrated minimum duty % to keep an already-spinning fan running (one step above stall / stall knee). */
     val minSustainPercent: Int? = null,
+    /** Diagnostic note when statistical stall-knee rejection stopped the downward sweep early (logged in PulseCal). */
+    val stallKneeDetail: String? = null,
 ) {
     /**
      * What to tell the user. The fan's levels, not its RPM: the sensor is too unreliable to quote. A sweep it read
@@ -110,17 +118,49 @@ data class FanCalibration(
                 ?: FanCurve.MIN_PERCENT
             val minStart = (rawStart + START_MARGIN_PERCENT).coerceIn(1, 100)
 
-            // Walk downward from highest to lowest duty: stop at the first stall (rpm <= 0); the last spinning
-            // step before that stall is the lowest sustainable duty (already one sweep step above stall).
+            // Walk downward from highest to lowest duty: stop at the first hard stall (rpm <= 0) OR when a
+            // candidate spinning point falls statistically below the OLS linear trend of the accepted points
+            // so far (stall knee, one-sided Student's t p < KNEE_ALPHA).
             val downDesc = downSamples.sortedByDescending { it.percent }
-            var lastSpinning: Int? = null
+            val accepted = mutableListOf<FanCalibrationSample>()
+            var kneeDetail: String? = null
             for (sample in downDesc) {
-                if (sample.rpm > 0) {
-                    lastSpinning = sample.percent
-                } else {
-                    break
+                if (sample.rpm <= 0) break
+                if (accepted.size >= MIN_REGRESSION_POINTS) {
+                    val n = accepted.size
+                    val xMean = accepted.sumOf { it.percent.toDouble() } / n
+                    val yMean = accepted.sumOf { it.rpm.toDouble() } / n
+                    val sxx = accepted.sumOf { val dx = it.percent - xMean; dx * dx }
+                    if (sxx > 0.0) {
+                        val sxy = accepted.sumOf { (it.percent - xMean) * (it.rpm - yMean) }
+                        val slope = sxy / sxx
+                        val intercept = yMean - slope * xMean
+                        val sse = accepted.sumOf {
+                            val r = it.rpm - (intercept + slope * it.percent)
+                            r * r
+                        }
+                        val df = n - 2
+                        val s = sqrt(sse / df)
+                        val sEff = max(s, TACH_NOISE_FLOOR_RPM)
+                        val x = sample.percent.toDouble()
+                        val pred = intercept + slope * x
+                        val dx = x - xMean
+                        val sePred = sEff * sqrt(1.0 + 1.0 / n + (dx * dx) / sxx)
+                        val tStat = (pred - sample.rpm) / sePred
+                        val pVal = studentTSurvival(tStat, df)
+                        if (pVal < KNEE_ALPHA) {
+                            kneeDetail = String.format(
+                                Locale.US,
+                                "knee-reject: pct=%d rpm=%d pred=%.0f t=%.2f p=%.6f df=%d",
+                                sample.percent, sample.rpm, pred, tStat, pVal, df,
+                            )
+                            break
+                        }
+                    }
                 }
+                accepted += sample
             }
+            val lastSpinning = accepted.lastOrNull()?.percent
             val minSustain = (lastSpinning ?: minStart).coerceIn(1, minStart)
 
             val comfort = (allHigh.firstOrNull { it.rpm >= COMFORT_RPM_FRACTION * maxRpm }?.percent
@@ -134,7 +174,94 @@ data class FanCalibration(
                 recommendedCurve = recommendedCurve(minSustain, comfort, idle, floor = minSustain),
                 minStartPercent = minStart,
                 minSustainPercent = minSustain,
+                stallKneeDetail = kneeDetail,
             )
+        }
+
+        /** Minimum accepted downward points before running OLS stall-knee detection. */
+        private const val MIN_REGRESSION_POINTS = 4
+
+        /** Half a 300 RPM tach quantization step: prevents division by zero on colinear points. */
+        private const val TACH_NOISE_FLOOR_RPM = 150.0
+
+        /** One-sided Student's t significance level for rejecting a stall-knee point. */
+        private const val KNEE_ALPHA = 0.01
+
+        /**
+         * Exact one-sided upper tail `P(T >= t)` for Student's t-distribution with [df] degrees of freedom,
+         * computed via the regularized incomplete beta function `0.5 * I_{df / (df + t^2)}(df / 2, 1 / 2)`.
+         */
+        internal fun studentTSurvival(t: Double, df: Int): Double {
+            if (t.isNaN() || df <= 0) return 1.0
+            if (t == 0.0) return 0.5
+            if (t < 0.0) return 1.0 - studentTSurvival(-t, df)
+            val x = df / (df + t * t)
+            return 0.5 * regularizedIncompleteBeta(x, df / 2.0, 0.5)
+        }
+
+        /** Regularized incomplete beta function `I_x(a, b)` via modified Lentz's continued fraction. */
+        private fun regularizedIncompleteBeta(x: Double, a: Double, b: Double): Double {
+            if (x <= 0.0) return 0.0
+            if (x >= 1.0) return 1.0
+            val bt = exp(lnGamma(a + b) - lnGamma(a) - lnGamma(b) + a * ln(x) + b * ln(1.0 - x))
+            return if (x < (a + 1.0) / (a + b + 2.0)) {
+                bt * betaContinuedFraction(x, a, b) / a
+            } else {
+                1.0 - bt * betaContinuedFraction(1.0 - x, b, a) / b
+            }
+        }
+
+        private fun betaContinuedFraction(x: Double, a: Double, b: Double): Double {
+            val eps = 1e-13
+            val tiny = 1e-30
+            val qab = a + b
+            val qap = a + 1.0
+            val qam = a - 1.0
+            var c = 1.0
+            var d = 1.0 - qab * x / qap
+            if (abs(d) < tiny) d = tiny
+            d = 1.0 / d
+            var h = d
+            for (m in 1..200) {
+                val m2 = 2 * m
+                var aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+                d = 1.0 + aa * d
+                if (abs(d) < tiny) d = tiny
+                c = 1.0 + aa / c
+                if (abs(c) < tiny) c = tiny
+                d = 1.0 / d
+                h *= d * c
+                aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+                d = 1.0 + aa * d
+                if (abs(d) < tiny) d = tiny
+                c = 1.0 + aa / c
+                if (abs(c) < tiny) c = tiny
+                d = 1.0 / d
+                val del = d * c
+                h *= del
+                if (abs(del - 1.0) < eps) break
+            }
+            return h
+        }
+
+        /** Lanczos approximation to `ln(Gamma(z))` (g = 7, n = 9) — accurate to ~15 digits for `z > 0`. */
+        private fun lnGamma(z: Double): Double {
+            val p = doubleArrayOf(
+                0.99999999999980993,
+                676.5203681218851,
+                -1259.1392167224028,
+                771.32342877765313,
+                -176.61502916214059,
+                12.507343278686905,
+                -0.13857109526572012,
+                9.9843695780195716e-6,
+                1.5056327351493116e-7,
+            )
+            val zm1 = z - 1.0
+            var x = p[0]
+            for (i in 1 until p.size) x += p[i] / (zm1 + i)
+            val t = zm1 + 7.5
+            return 0.5 * ln(2.0 * Math.PI) + (zm1 + 0.5) * ln(t) - t + ln(x)
         }
 
         /**
