@@ -372,11 +372,16 @@ class MainActivity : ComponentActivity() {
                                     bias = settings.fanBias,
                                     smartEnabled = settings.fanSmartEnabled,
                                     targetTempC = settings.fanTargetTempC,
+                                    allowOff = settings.allowFanOff,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
                                     onBiasChange = ::onFanBiasChanged,
                                     onSmartToggle = ::onFanSmartToggled,
+                                    onAllowOffChange = { enabled ->
+                                        viewModel.setAllowFanOff(enabled)
+                                        ForegroundAppMonitorService.start(this@MainActivity)
+                                    },
                                     onTargetTempChange = ::onFanTargetTempChanged,
                                     onAutocalibrate = ::onAutocalibrateFan,
                                 )

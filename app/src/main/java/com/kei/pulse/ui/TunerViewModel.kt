@@ -957,6 +957,7 @@ class TunerViewModel(
         val samples = mutableListOf<FanCalibrationSample>()
         FanCurveController.externalControlActive = true
         try {
+            FanCurveController.writePowerToDevice(true) // "Allow fan to turn off" may have left the fan off
             for (pct in FAN_CALIBRATION_STEPS) {
                 FanCurveController.writeDutyToDevice(FanCurve.percentToDuty(pct, period))
                 delay(FAN_CALIBRATION_SETTLE_MS)
@@ -1291,6 +1292,10 @@ class TunerViewModel(
         viewModelScope.launch {
             settingsStorage.persistApplyLastProfileOnBoot(enabled)
         }
+    }
+
+    fun setAllowFanOff(enabled: Boolean) {
+        viewModelScope.launch { settingsStorage.persistAllowFanOff(enabled) }
     }
 
     fun setDetailedLogging(enabled: Boolean) {

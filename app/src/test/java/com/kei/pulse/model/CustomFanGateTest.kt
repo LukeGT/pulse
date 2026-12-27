@@ -86,4 +86,10 @@ class CustomFanGateTest {
         val s = CustomFanGate.next(CustomFanState(), tempC = engage, targetPercent = 20, floorPercent = floor)
         assertTrue(s.active)
     }
+
+    @Test fun `a 0 percent target keeps Custom engaged on a cool chip`() {
+        val prev = CustomFanState(active = true, idleTicks = 4)
+        val s = CustomFanGate.next(prev, tempC = 30, targetPercent = 0, floorPercent = floor)
+        assertTrue(s.active)
+    }
 }
