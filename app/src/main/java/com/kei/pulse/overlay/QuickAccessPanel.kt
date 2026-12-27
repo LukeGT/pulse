@@ -734,8 +734,26 @@ private fun fanItems(settings: AppSettings, onAction: (QuickAccessAction) -> Uni
         onAction(QuickAccessAction.SetFanMode(modes[i].value))
     }
     if (settings.managedFanMode == FanController.CUSTOM) {
-        items += toggleNavItem("Hold target temp", settings.fanSmartEnabled) { onAction(QuickAccessAction.SetFanSmart(!settings.fanSmartEnabled)) }
-        if (settings.fanSmartEnabled) {
+        items += chipNavItem(
+            "Control",
+            listOf("Curve", "Hold temp", "Hold load"),
+            QuickAccess.fanControlIndex(settings),
+        ) { i ->
+            when (i) {
+                0 -> onAction(QuickAccessAction.SetFanSmart(false))
+                1 -> onAction(QuickAccessAction.SetFanHoldHeadroom(false))
+                2 -> onAction(QuickAccessAction.SetFanHoldHeadroom(true))
+            }
+        }
+        if (settings.fanSmartEnabled && settings.fanHoldHeadroom) {
+            val pct = com.kei.pulse.model.ThermalHeadroomSampler.loadPercent(settings.fanTargetHeadroom)
+            items += stepperNavItem("Target load", "$pct%", "100% = severe line") { d ->
+                val next = QuickAccess.stepTargetHeadroom(settings.fanTargetHeadroom, d)
+                if (com.kei.pulse.model.ThermalHeadroomSampler.loadPercent(next) != pct) {
+                    onAction(QuickAccessAction.SetFanTargetHeadroom(next))
+                }
+            }
+        } else if (settings.fanSmartEnabled) {
             items += stepperNavItem("Target temp", "${settings.fanTargetTempC}°C") { d ->
                 onAction(QuickAccessAction.SetFanTargetTemp(settings.fanTargetTempC + d))
             }
@@ -1020,7 +1038,10 @@ private fun flashLabel(a: QuickAccessAction): String? = when (a) {
     is QuickAccessAction.SetBias -> "Bias ${biasLabel(a.bias)}"
     is QuickAccessAction.SetAggressivePark -> "Aggressive park ${if (a.enabled) "on" else "off"}"
     is QuickAccessAction.SetFanMode -> "Fan ${FanController.MODES.firstOrNull { it.value == a.mode }?.label ?: a.mode}"
-    is QuickAccessAction.SetFanSmart -> "Hold target temp ${if (a.enabled) "on" else "off"}"
+    is QuickAccessAction.SetFanSmart -> if (a.enabled) "Hold temp" else "Custom curve"
+    is QuickAccessAction.SetFanHoldHeadroom -> if (a.enabled) "Hold thermal load" else "Hold temp"
+    is QuickAccessAction.SetFanTargetHeadroom ->
+        "Target load ${com.kei.pulse.model.ThermalHeadroomSampler.loadPercent(a.headroom)}%"
     is QuickAccessAction.SetFanTargetTemp -> "Target temp ${a.tempC}°C"
     is QuickAccessAction.SetFanBias -> "Curve offset ${fanBiasLabel(a.bias)}"
     is QuickAccessAction.SetPowerTarget -> "Power target ${a.percent}%"

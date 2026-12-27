@@ -7,6 +7,7 @@ import com.kei.pulse.model.FanTempController
 import com.kei.pulse.model.OverlayPreset
 import com.kei.pulse.model.PowerTier
 import com.kei.pulse.model.RgbMode
+import com.kei.pulse.model.ThermalHeadroomSampler
 
 /** Rail tabs for the Quick Access Bar. */
 enum class QuickAccessTab { PERFORMANCE, FAN, RGB, OVERLAY, SYSTEM }
@@ -39,6 +40,10 @@ sealed interface QuickAccessAction {
     /** Size of the Detailed or Full overlay, percent ([com.kei.pulse.model.OverlayScale]). Global. */
     data class SetOverlayScale(val preset: OverlayPreset, val percent: Int) : QuickAccessAction
     data class SetFanSmart(val enabled: Boolean) : QuickAccessAction
+    /** Switch Custom fan to Hold mode on thermal load (true) or temperature (false); always enables Hold. */
+    data class SetFanHoldHeadroom(val enabled: Boolean) : QuickAccessAction
+    /** Target thermal load (headroom, 1.0 = Android's SEVERE line) for Hold thermal load mode. */
+    data class SetFanTargetHeadroom(val headroom: Float) : QuickAccessAction
     /** Global system controls (set-and-leave, like the Deck) — applied directly to the device, not stored in
      *  [AppSettings]; the panel reflects the live value from telemetry. */
     data class SetBrightness(val percent: Int) : QuickAccessAction
@@ -96,6 +101,15 @@ object QuickAccess {
             com.kei.pulse.model.OverlayScale.with(settings, action.preset, action.percent)
         is QuickAccessAction.SetFanSmart ->
             settings.copy(fanSmartEnabled = action.enabled)
+        is QuickAccessAction.SetFanHoldHeadroom ->
+            settings.copy(fanSmartEnabled = true, fanHoldHeadroom = action.enabled)
+        is QuickAccessAction.SetFanTargetHeadroom ->
+            settings.copy(
+                fanTargetHeadroom = action.headroom.coerceIn(
+                    ThermalHeadroomSampler.TARGET_MIN,
+                    ThermalHeadroomSampler.TARGET_MAX,
+                ),
+            )
         is QuickAccessAction.SetBrightness, is QuickAccessAction.SetVolume ->
             settings // global system controls — applied directly to the device by the service, not persisted here
         is QuickAccessAction.SetScope ->
@@ -126,6 +140,9 @@ object QuickAccess {
         is QuickAccessAction.SetOverlayPreset -> "SetOverlayPreset ${action.preset}"
         is QuickAccessAction.SetOverlayScale -> "SetOverlayScale ${action.preset} ${action.percent}%"
         is QuickAccessAction.SetFanSmart -> "SetFanSmart ${action.enabled}"
+        is QuickAccessAction.SetFanHoldHeadroom -> "SetFanHoldHeadroom ${action.enabled}"
+        is QuickAccessAction.SetFanTargetHeadroom ->
+            "SetFanTargetHeadroom ${ThermalHeadroomSampler.loadPercent(action.headroom)}%"
         is QuickAccessAction.SetBrightness -> "SetBrightness ${action.percent}"
         is QuickAccessAction.SetVolume -> "SetVolume ${action.percent}"
         is QuickAccessAction.SetScope -> "SetScope ${if (action.perGame) "PER-GAME" else "GLOBAL"}"
@@ -139,4 +156,16 @@ object QuickAccess {
     /** Right-docked panel width: a [fraction] of the screen, clamped to [minPx]..[maxPx] and the screen. */
     fun widthPx(screenWidthPx: Int, fraction: Float, minPx: Int, maxPx: Int): Int =
         (screenWidthPx * fraction).toInt().coerceIn(minPx, maxPx).coerceAtMost(screenWidthPx)
+
+    /** 3-way Custom fan control index for the Quick Access chip: 0 = Curve, 1 = Hold temp, 2 = Hold load. */
+    fun fanControlIndex(settings: AppSettings): Int = when {
+        !settings.fanSmartEnabled -> 0
+        settings.fanHoldHeadroom -> 2
+        else -> 1
+    }
+
+    /** Step the target thermal load by [deltaSteps] × 1 %, clamped to [ThermalHeadroomSampler.TARGET_MIN]..[TARGET_MAX]. */
+    fun stepTargetHeadroom(current: Float, deltaSteps: Int): Float =
+        ((ThermalHeadroomSampler.loadPercent(current) + deltaSteps) / 100f)
+            .coerceIn(ThermalHeadroomSampler.TARGET_MIN, ThermalHeadroomSampler.TARGET_MAX)
 }
