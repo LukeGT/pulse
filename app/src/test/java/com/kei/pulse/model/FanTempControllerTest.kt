@@ -61,4 +61,36 @@ class FanTempControllerTest {
         c.reset()
         assertEquals(20, c.update(78, 78, 1.0)) // as if fresh
     }
+
+    @Test fun `with allow-off a cool chip gets 0 and the default still idles at the floor`() {
+        assertEquals(0, controller().update(60, 78, 1.0, allowOff = true))
+        assertEquals(20, controller().update(60, 78, 1.0))
+    }
+
+    @Test fun `with allow-off any error over target runs at once, from the floor up`() {
+        val c = controller()
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
+        assertEquals(24, c.update(79, 78, 1.0, allowOff = true)) // 20 + 4*1, not ~100 s of integral
+        assertEquals(20, controller().update(78, 78, 1.0, allowOff = false))
+    }
+
+    @Test fun `with allow-off it stays on until under target and the integral has wound down`() {
+        val c = controller()
+        repeat(20) { c.update(80, 78, 1.0, allowOff = true) } // integral builds up
+        assertTrue(c.update(77, 78, 1.0, allowOff = true) >= 20) // under target but still wound up: stays on
+        var ticks = 0
+        while (c.update(77, 78, 1.0, allowOff = true) != 0 && ticks < 500) ticks++
+        assertTrue(ticks in 1..499)
+        repeat(60) { c.update(77, 78, 1.0, allowOff = true) } // still off, integral drains to 0
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true))
+    }
+
+    @Test fun `with allow-off switching off at error -1 zeroes integral so jitter to error 0 does not chatter`() {
+        val c = controller()
+        // Build up moderate integral while warm, then drop to error = -1 where out <= base (switches OFF).
+        repeat(10) { c.update(80, 78, 1.0, allowOff = true) } // integral = 20 -> ki*I = 3.0 < 4.0 (-kp*-1)
+        assertEquals(0, c.update(77, 78, 1.0, allowOff = true)) // error = -1 -> OFF and integral zeroed
+        assertEquals(0, c.update(78, 78, 1.0, allowOff = true)) // jitter back to error = 0 -> stays OFF
+        assertEquals(24, c.update(79, 78, 1.0, allowOff = true)) // error = +1 -> turns ON at 20 + 4
+    }
 }

@@ -58,6 +58,7 @@ class SettingsStorage(private val context: Context) {
      */
     private val stockHandBackDoneKey = booleanPreferencesKey("stock_hand_back_done")
     private val applyLastProfileOnBootKey = booleanPreferencesKey("apply_last_profile_on_boot")
+    private val allowFanOffKey = booleanPreferencesKey("allow_fan_off")
     private val detailedLoggingKey = booleanPreferencesKey("detailed_logging_enabled")
     private val sleepProfileEnabledKey = booleanPreferencesKey("sleep_profile_enabled")
     private val sleepProfileIdKey = stringPreferencesKey("sleep_profile_id")
@@ -140,6 +141,7 @@ class SettingsStorage(private val context: Context) {
             pulseEnabled = preferences[pulseEnabledKey] ?: true,
             applyLastProfileOnBoot = preferences[applyLastProfileOnBootKey] ?: false,
             detailedLoggingEnabled = preferences[detailedLoggingKey] ?: false,
+            allowFanOff = preferences[allowFanOffKey] ?: false,
             sleepProfileEnabled = preferences[sleepProfileEnabledKey] ?: false,
             sleepProfileId = preferences[sleepProfileIdKey],
             hasPromptedQuickSettingsTile = preferences[quickSettingsTilePromptShownKey] ?: false,
@@ -583,6 +585,10 @@ class SettingsStorage(private val context: Context) {
         context.settingsDataStore.edit { preferences ->
             preferences[applyLastProfileOnBootKey] = enabled
         }
+    }
+
+    suspend fun persistAllowFanOff(enabled: Boolean) {
+        context.settingsDataStore.edit { preferences -> preferences[allowFanOffKey] = enabled }
     }
 
     suspend fun persistDetailedLogging(enabled: Boolean) {
