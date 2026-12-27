@@ -937,10 +937,18 @@ class TunerViewModel(
                 transientError.value = "Custom fan isn't available on this device"
                 return@launch
             }
+            val allowOff = settingsStorage.settings.first().allowFanOff
             _fanCalibrating.value = true
-            transientMessage.value = "Calibrating fan — sweeping speeds (~15s)…"
-            val cal = withContext(Dispatchers.IO) { runFanSweep() }
+            transientMessage.value = if (allowOff) {
+                "Calibrating fan — sweeping start & stop speeds (~35s)…"
+            } else {
+                "Calibrating fan — sweeping speeds (~15s)…"
+            }
+            val cal = withContext(Dispatchers.IO) { runFanSweep(allowOff) }
             settingsStorage.persistFanCurve(cal.recommendedCurve)
+            if (allowOff && cal.minStartPercent != null && cal.minSustainPercent != null) {
+                settingsStorage.persistFanCalibrationBounds(cal.minStartPercent, cal.minSustainPercent, cal.rpmModel)
+            }
             _fanCalibrating.value = false
             transientMessage.value = cal.message()
             transientError.value = null
@@ -950,23 +958,146 @@ class TunerViewModel(
 
     /** Blocking duty sweep + tach read (run on IO). Holds [FanCurveController.externalControlActive] so the
      *  service's re-assert loop doesn't fight the writes; clears it in `finally` even on cancel/throw. */
-    private suspend fun runFanSweep(): FanCalibration {
+    private suspend fun runFanSweep(allowOff: Boolean): FanCalibration {
         // Read the device's idle temp first so the curve's quiet anchor sits at this unit's real resting temp.
         val idleTemp = readTelemetry().let { maxOf(it.cpuTempC ?: 0, it.gpuTempC ?: 0) }.takeIf { it > 0 }
         val period = FanCurveController.readPeriodFromDevice() ?: FanCurveController.DEFAULT_PERIOD
-        val samples = mutableListOf<FanCalibrationSample>()
+        if (!allowOff) {
+            val samples = mutableListOf<FanCalibrationSample>()
+            FanCurveController.externalControlActive = true
+            try {
+                FanCurveController.writePowerToDevice(true) // "Allow fan to turn off" may have left the fan off
+                for (pct in FAN_CALIBRATION_STEPS) {
+                    FanCurveController.writeDutyToDevice(FanCurve.percentToDuty(pct, period))
+                    delay(FAN_CALIBRATION_SETTLE_MS)
+                    samples += FanCalibrationSample(pct, FanCurveController.readRpmFromDevice() ?: 0)
+                }
+            } finally {
+                FanCurveController.externalControlActive = false
+            }
+            return FanCalibration.fromSweep(samples, idleTemp)
+        }
+
+        val fanController = FanController()
+        val upSamples = mutableListOf<FanCalibrationSample>()
+        val fullSamples = mutableListOf<FanCalibrationSample>()
+        val downSamples = mutableListOf<FanCalibrationSample>()
+        var maxSettledMs = 0L
+
+        suspend fun stepAndSample(dir: String, pct: Int): FanCalibrationSample {
+            val duty = FanCurve.percentToDuty(pct, period, floor = 1)
+            val startMs = android.os.SystemClock.elapsedRealtime()
+            FanCurveController.writeDutyToDevice(duty)
+            delay(FAN_CAL_INITIAL_SETTLE_MS)
+            // Guard against vendor fan daemon overriding the duty node mid-sweep.
+            val midDuty = FanCurveController.readDutyFromDevice()
+            if (midDuty != null && midDuty != duty) {
+                fanController.ensureManualMode(duty)
+                FanCurveController.writeDutyToDevice(duty)
+            }
+            val trace = mutableListOf<Pair<Long, Int>>()
+            while (true) {
+                val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                val r = FanCurveController.readRpmFromDevice() ?: 0
+                trace += elapsedMs to r
+                if (trace.size >= 3 && elapsedMs >= FAN_CAL_MIN_SETTLE_MS) {
+                    val last3 = trace.takeLast(3).map { it.second }
+                    if (last3.max() - last3.min() <= FAN_CAL_SETTLE_TOLERANCE_RPM) break
+                }
+                if (elapsedMs >= FAN_CAL_MAX_SETTLE_MS) break
+                delay(FAN_CAL_POLL_MS)
+            }
+            // Median of the last 3 readings rejects any single transient 0-glitch without biasing high.
+            val window = trace.takeLast(3).map { it.second }.sorted()
+            val rpm = window[window.size / 2]
+            val settledMs = trace.lastOrNull()?.first ?: 0L
+            if (settledMs > maxSettledMs) maxSettledMs = settledMs
+            val actualDuty = FanCurveController.readDutyFromDevice()
+            val traceStr = trace.joinToString(",") { (ms, r) -> "$ms:$r" }
+            com.kei.pulse.data.PulseLog.i(
+                "PulseCal",
+                "dir=$dir pct=$pct duty=$duty actualDuty=$actualDuty rpm=$rpm settledMs=$settledMs trace=$traceStr",
+            )
+            return FanCalibrationSample(pct, rpm)
+        }
+
         FanCurveController.externalControlActive = true
         try {
-            FanCurveController.writePowerToDevice(true) // "Allow fan to turn off" may have left the fan off
-            for (pct in FAN_CALIBRATION_STEPS) {
-                FanCurveController.writeDutyToDevice(FanCurve.percentToDuty(pct, period))
-                delay(FAN_CALIBRATION_SETTLE_MS)
-                samples += FanCalibrationSample(pct, FanCurveController.readRpmFromDevice() ?: 0)
+            // Ensure manual passthrough (fan_mode=6) with duty 0 so the vendor curve doesn't override low duties.
+            fanController.ensureManualMode(0)
+            FanCurveController.writeDutyToDevice(0)
+            FanCurveController.writePowerToDevice(false)
+            delay(1_000L)
+            var stopRpm = FanCurveController.readRpmFromDevice() ?: 0
+            var waits = 0
+            while (stopRpm > 0 && waits < 6) {
+                delay(250L)
+                stopRpm = FanCurveController.readRpmFromDevice() ?: 0
+                waits++
+            }
+            com.kei.pulse.data.PulseLog.i("PulseCal", "dir=stop pct=0 duty=0 rpm=$stopRpm")
+
+            // Phase 1: upward sweep in 2% steps from a stopped fan to find the startup barrier.
+            FanCurveController.writePowerToDevice(true)
+            var consecutiveSpin = 0
+            var detectedStart: Int? = null
+            for (pct in FAN_CAL_UP_MIN..FAN_CAL_UP_MAX step FAN_CAL_FINE_STEP) {
+                val sample = stepAndSample("up", pct)
+                upSamples += sample
+                if (sample.rpm > 0) {
+                    consecutiveSpin++
+                    if (detectedStart == null) detectedStart = pct
+                    if (consecutiveSpin >= 2) break
+                } else {
+                    consecutiveSpin = 0
+                    detectedStart = null
+                }
+            }
+
+            // Phase 2: upper-range points for maxRpm / comfortPercent (also ensures the fan is spun up).
+            for (pct in FAN_CAL_HIGH_STEPS) {
+                fullSamples += stepAndSample("high", pct)
+            }
+
+            // Phase 3: settle at a low spinning speed, then sweep downward in 2% steps to find the stall speed.
+            val startDown = (((detectedStart ?: 30) + 4).coerceIn(20, FAN_CAL_UP_MAX) / 2) * 2
+            FanCurveController.writeDutyToDevice(FanCurve.percentToDuty(startDown, period, floor = 1))
+            delay(FAN_CAL_DOWN_SETTLE_MS)
+            var consecutiveStop = 0
+            for (pct in startDown downTo FAN_CAL_UP_MIN step FAN_CAL_FINE_STEP) {
+                val sample = stepAndSample("down", pct)
+                downSamples += sample
+                if (sample.rpm <= 0) {
+                    consecutiveStop++
+                    if (consecutiveStop >= 2) break
+                } else {
+                    consecutiveStop = 0
+                }
             }
         } finally {
+            FanCurveController.writePowerToDevice(true) // never leave the fan powered off if cancelled
             FanCurveController.externalControlActive = false
         }
-        return FanCalibration.fromSweep(samples, idleTemp)
+        val cal = FanCalibration.fromStartupSustainSweep(
+            upSamples, downSamples, fullSamples, idleTemp,
+            measuredSettleLagMs = maxSettledMs.takeIf { it > 0L },
+        )
+        cal.stallKneeDetail?.let { com.kei.pulse.data.PulseLog.i("PulseCal", it) }
+        cal.rpmModel?.let { m ->
+            com.kei.pulse.data.PulseLog.i(
+                "PulseCal",
+                String.format(
+                    java.util.Locale.US,
+                    "rpm-model: slope=%.1f intercept=%.1f s=%.1f n=%d settleLagMs=%d",
+                    m.slope, m.intercept, m.residualStd, m.sampleCount, m.settleLagMs,
+                ),
+            )
+        }
+        com.kei.pulse.data.PulseLog.i(
+            "PulseCal",
+            "result: minStart=${cal.minStartPercent}% minSustain=${cal.minSustainPercent}% maxRpm=${cal.maxRpm} comfort=${cal.comfortPercent}%",
+        )
+        return cal
     }
 
     fun setResolutionScale(percent: Int) {
@@ -1462,6 +1593,17 @@ class TunerViewModel(
         private val FAN_CALIBRATION_STEPS = listOf(20, 30, 40, 50, 60, 70, 80, 90, 100)
         /** Settle time per step so the fan reaches a stable RPM before the tach is sampled. */
         private const val FAN_CALIBRATION_SETTLE_MS = 1_500L
+        /** Fine upward/downward sweep bounds when "Allow fan to turn off" is enabled. */
+        private const val FAN_CAL_UP_MIN = 2
+        private const val FAN_CAL_UP_MAX = 40
+        private const val FAN_CAL_FINE_STEP = 2
+        private const val FAN_CAL_INITIAL_SETTLE_MS = 600L
+        private const val FAN_CAL_POLL_MS = 250L
+        private const val FAN_CAL_MIN_SETTLE_MS = 1_100L
+        private const val FAN_CAL_MAX_SETTLE_MS = 4_000L
+        private const val FAN_CAL_SETTLE_TOLERANCE_RPM = 300
+        private const val FAN_CAL_DOWN_SETTLE_MS = 1_500L
+        private val FAN_CAL_HIGH_STEPS = listOf(40, 60, 80, 100)
 
         fun factory(
             repository: PerformanceRepository,

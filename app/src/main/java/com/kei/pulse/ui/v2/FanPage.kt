@@ -288,6 +288,14 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
         Spacer(Modifier.width(12.dp))
         PulseSwitch(checked = editor.allowOff, onCheckedChange = editor.onAllowOffChange)
     }
+    if (editor.allowOff) {
+        val calSummary = if (editor.minStartPercent != null && editor.minSustainPercent != null) {
+            "Calibrated: starts at ${editor.minStartPercent} %, sustains down to ${editor.minSustainPercent} %."
+        } else {
+            "Not calibrated yet (using 20 % floor). Run Auto-calibrate to measure start & sustain speeds."
+        }
+        Text(calSummary, style = metaStyle(12.sp, s.accentBright))
+    }
     if (!editor.smartEnabled) {
         // Cooler / Quieter: shifts the whole curve up (cooler, louder) or down (quieter, warmer).
         val bias = biasState.value
@@ -313,7 +321,8 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
             modifier = Modifier.pulseFocusRing(RoundedCornerShape(50)),
         )
         EndLabels("Smoother", "Snappier")
-
+    }
+    if (!editor.smartEnabled || editor.allowOff) {
         Spacer(Modifier.height(2.dp))
         GhostButton(
             if (editor.calibrating) "Calibrating…" else "Auto-calibrate",
@@ -322,8 +331,13 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
             enabled = !editor.calibrating,
         )
         Text(
-            "Learns this fan's real speed range and quietest useful point, anchored to your idle temperature, and " +
-                "rebuilds the curve.",
+            if (editor.allowOff) {
+                "Sweeps upward from stopped to find the start speed, then downward to find the lowest sustain speed, " +
+                    "and rebuilds the curve."
+            } else {
+                "Learns this fan's real speed range and quietest useful point, anchored to your idle temperature, and " +
+                    "rebuilds the curve."
+            },
             style = metaStyle(12.sp),
         )
     }

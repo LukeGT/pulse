@@ -373,6 +373,8 @@ class MainActivity : ComponentActivity() {
                                     smartEnabled = settings.fanSmartEnabled,
                                     targetTempC = settings.fanTargetTempC,
                                     allowOff = settings.allowFanOff,
+                                    minStartPercent = settings.fanMinStartPercent,
+                                    minSustainPercent = settings.fanMinSustainPercent,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,

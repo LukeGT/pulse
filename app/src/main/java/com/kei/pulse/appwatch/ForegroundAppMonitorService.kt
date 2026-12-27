@@ -101,7 +101,14 @@ class ForegroundAppMonitorService : Service() {
     private val fanController = FanController { key -> android.provider.Settings.System.getString(contentResolver, key) }
     // Every duty write goes through writeFanDuty: the fan agent's target while one runs, and the node itself (root)
     // unless a live agent owns it (master plan 1.4).
-    private val fanCurveController = FanCurveController(writeDuty = { duty -> writeFanDuty(duty) })
+    private val fanCurveController = FanCurveController(writeDuty = { duty -> writeFanDuty(duty) }).apply {
+        onLog = { msg -> com.kei.pulse.data.PulseLog.i("PulseCal", msg) }
+        onMinSustainRaised = { newMinSustain ->
+            serviceScope.launch(Dispatchers.IO) {
+                container.settingsStorage.persistFanMinSustain(newMinSustain)
+            }
+        }
+    }
     private val fanTempController = FanTempController() // closed-loop temp-target PI (Smart Custom-fan mode)
 
     /** The root fan agent (master plan 1.4) — the 120 ms duty check without a root call per check. */
@@ -2118,6 +2125,9 @@ class ForegroundAppMonitorService : Service() {
         fanTempMissingTicks = 0
         fanCurveController.slewPerSecond = settings.fanResponseStep
         fanCurveController.allowOff = settings.allowFanOff
+        fanCurveController.minStartPercent = settings.fanMinStartPercent ?: FanCurve.MIN_PERCENT
+        fanCurveController.minSustainPercent = settings.fanMinSustainPercent ?: FanCurve.MIN_PERCENT
+        fanCurveController.rpmModel = settings.fanRpmModel
         // Smooth the SoC temp (EMA) before targeting so ±1–2°C sensor noise doesn't wiggle the duty.
         val rawTemp = maxOf(t.cpuTempC ?: 0, t.gpuTempC ?: 0)
         val sm = smoothedFanTempC?.let { it * 0.6f + rawTemp * 0.4f } ?: rawTemp.toFloat()
@@ -2127,11 +2137,18 @@ class ForegroundAppMonitorService : Service() {
         // AutoTDP, cascade the fan BELOW the clock-trim ceiling so it spins up first (buys GPU clocks on a hot
         // AAA game) instead of the clocks throttling while the fan idles. Otherwise the user's target.
         val effectiveCurve = settings.fanCurve.shiftedBy(settings.fanBias, FanCurve.floorFor(settings.allowFanOff))
+        val sustainFloor = if (settings.allowFanOff) {
+            (settings.fanMinSustainPercent ?: FanCurve.MIN_PERCENT).coerceIn(1, 100)
+        } else {
+            FanCurve.MIN_PERCENT
+        }
         val wishedPercent: Int = if (settings.fanSmartEnabled) {
             val targetC = if (autoTdpPackage != null)
                 AutoTuneController.autoTdpFanTargetC(settings.fanTargetTempC, autoTune.thermalCeilingC())
             else settings.fanTargetTempC
-            fanTempController.update(sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0, settings.allowFanOff)
+            fanTempController.update(
+                sm.roundToInt(), targetC, POLL_INTERVAL_MS / 1000.0, settings.allowFanOff, sustainFloor,
+            )
         } else if (sm.roundToInt() >= FanCurve.THERMAL_OVERRIDE_C) {
             // The curve controller forces full fan at the thermal override; say so here too, so the thermal
             // floor below can only ever RAISE the fan, never swap that forced 100 % for a lower floor.
@@ -2486,7 +2503,7 @@ class ForegroundAppMonitorService : Service() {
                             }
                         }
                         if (fanAgent.owns) {
-                            stepMs = FAN_SLEW_MS
+                            stepMs = if (fanCurveController.isKicking) FAN_RECHECK_MS else FAN_SLEW_MS
                         } else {
                             // Re-check the live duty every FAN_RECHECK_MS. The Odin vendor slams the duty to ~50% on
                             // game foreground-transitions even in manual passthrough (firmware game-detection we
@@ -2500,10 +2517,11 @@ class ForegroundAppMonitorService : Service() {
                                 }
                             }
                         }
-                        // Advance the smooth ramp on its own slower cadence so the fan-response-step tuning is
-                        // unchanged by the faster duty re-check above.
+                        // Advance the smooth ramp on its own slower cadence (300 ms) — or faster (120 ms) during a
+                        // closed-loop kick-start so RPM-feedback exits promptly once spinning.
                         sinceSlewMs += stepMs
-                        if (sinceSlewMs >= FAN_SLEW_MS) {
+                        val slewCadenceMs = if (fanCurveController.isKicking) FAN_RECHECK_MS else FAN_SLEW_MS
+                        if (sinceSlewMs >= slewCadenceMs) {
                             fanCurveController.slew(sinceSlewMs)
                             sinceSlewMs = 0L
                         }

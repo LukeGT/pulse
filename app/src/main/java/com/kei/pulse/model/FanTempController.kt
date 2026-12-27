@@ -30,22 +30,29 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
     /**
      * Compute the fan duty % to hold [currentTempC] at [targetTempC]; [dtSec] is the time since the last call.
      * With [allowOff] the fan is off (0) at/under target once the integral has wound down, and any error over target
-     * runs the PI from [minSpinPercent] up at once.
+     * runs the PI from [minFloorPercent] (default [minSpinPercent]) up at once.
      */
-    fun update(currentTempC: Int, targetTempC: Int, dtSec: Double, allowOff: Boolean = false): Int {
+    fun update(
+        currentTempC: Int,
+        targetTempC: Int,
+        dtSec: Double,
+        allowOff: Boolean = false,
+        minFloorPercent: Int = minSpinPercent,
+    ): Int {
         if (currentTempC >= FanCurve.THERMAL_OVERRIDE_C) {
             integral = 0.0 // safety override: full fan, and don't carry stale integral out of the trip
             return 100
         }
+        val floor = if (allowOff) minFloorPercent.coerceIn(1, 100) else minSpinPercent
         val error = (currentTempC - targetTempC).toDouble()
         // Conditional integration (anti-windup): provisionally integrate, but only keep it if doing so doesn't
         // push further into a saturated rail.
         val candidateIntegral = integral + error * dtSec
-        val base = minSpinPercent.toDouble()
+        val base = floor.toDouble()
         val provisional = base + kp * error + ki * candidateIntegral
         val saturatingHigh = provisional > 100.0 && error > 0.0
         if (allowOff) {
-            // Two regimes around the 20 % stall floor: off while at/under target with the integral wound down,
+            // Two regimes around the sustain floor: off while at/under target with the integral wound down,
             // otherwise the normal PI from the floor up. Zero the integral when switching off so ±1 °C sensor
             // jitter between error=-1 and error=0 cannot chatter 0% ↔ floor.
             if (!saturatingHigh) integral = candidateIntegral.coerceAtLeast(0.0)
@@ -54,13 +61,13 @@ class FanTempController(private val minSpinPercent: Int = FanCurve.MIN_PERCENT) 
                 integral = 0.0
                 return FanCurve.OFF_PERCENT
             }
-            return out.roundToInt().coerceIn(minSpinPercent, 100)
+            return out.roundToInt().coerceIn(floor, 100)
         }
         val saturatingLow = provisional < base && error < 0.0
         if (!saturatingHigh && !saturatingLow) integral = candidateIntegral
 
         val out = base + kp * error + ki * integral
-        return out.roundToInt().coerceIn(minSpinPercent, 100)
+        return out.roundToInt().coerceIn(floor, 100)
     }
 
     /** Forget the integral state (e.g. a new session, or the fan was handed back to the vendor). */

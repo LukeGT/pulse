@@ -13,6 +13,7 @@ import com.kei.pulse.model.AppColorSource
 import com.kei.pulse.model.AppSettings
 import com.kei.pulse.model.CustomTuning
 import com.kei.pulse.model.FanCurve
+import com.kei.pulse.model.FanRpmModel
 import com.kei.pulse.model.FanTempController
 import com.kei.pulse.model.OverlayElement
 import com.kei.pulse.model.OverlayPreset
@@ -59,6 +60,9 @@ class SettingsStorage(private val context: Context) {
     private val stockHandBackDoneKey = booleanPreferencesKey("stock_hand_back_done")
     private val applyLastProfileOnBootKey = booleanPreferencesKey("apply_last_profile_on_boot")
     private val allowFanOffKey = booleanPreferencesKey("allow_fan_off")
+    private val fanMinStartKey = intPreferencesKey("fan_min_start_percent")
+    private val fanMinSustainKey = intPreferencesKey("fan_min_sustain_percent")
+    private val fanRpmModelKey = stringPreferencesKey("fan_rpm_model_json")
     private val detailedLoggingKey = booleanPreferencesKey("detailed_logging_enabled")
     private val sleepProfileEnabledKey = booleanPreferencesKey("sleep_profile_enabled")
     private val sleepProfileIdKey = stringPreferencesKey("sleep_profile_id")
@@ -142,6 +146,11 @@ class SettingsStorage(private val context: Context) {
             applyLastProfileOnBoot = preferences[applyLastProfileOnBootKey] ?: false,
             detailedLoggingEnabled = preferences[detailedLoggingKey] ?: false,
             allowFanOff = preferences[allowFanOffKey] ?: false,
+            fanMinStartPercent = preferences[fanMinStartKey],
+            fanMinSustainPercent = preferences[fanMinSustainKey],
+            fanRpmModel = preferences[fanRpmModelKey]?.let { raw ->
+                runCatching { powerModelJson.decodeFromString<FanRpmModel>(raw) }.getOrNull()
+            },
             sleepProfileEnabled = preferences[sleepProfileEnabledKey] ?: false,
             sleepProfileId = preferences[sleepProfileIdKey],
             hasPromptedQuickSettingsTile = preferences[quickSettingsTilePromptShownKey] ?: false,
@@ -589,6 +598,37 @@ class SettingsStorage(private val context: Context) {
 
     suspend fun persistAllowFanOff(enabled: Boolean) {
         context.settingsDataStore.edit { preferences -> preferences[allowFanOffKey] = enabled }
+    }
+
+    suspend fun persistFanCalibrationBounds(
+        minStartPercent: Int?,
+        minSustainPercent: Int?,
+        rpmModel: FanRpmModel? = null,
+    ) {
+        context.settingsDataStore.edit { preferences ->
+            if (minStartPercent == null) {
+                preferences.remove(fanMinStartKey)
+            } else {
+                preferences[fanMinStartKey] = minStartPercent.coerceIn(1, 100)
+            }
+            if (minSustainPercent == null) {
+                preferences.remove(fanMinSustainKey)
+            } else {
+                preferences[fanMinSustainKey] = minSustainPercent.coerceIn(1, 100)
+            }
+            if (rpmModel == null) {
+                preferences.remove(fanRpmModelKey)
+            } else {
+                preferences[fanRpmModelKey] = powerModelJson.encodeToString(rpmModel)
+            }
+        }
+    }
+
+    /** Raise/update the persisted sustain floor (e.g. after runtime stall detection) without altering start/model. */
+    suspend fun persistFanMinSustain(minSustainPercent: Int) {
+        context.settingsDataStore.edit { preferences ->
+            preferences[fanMinSustainKey] = minSustainPercent.coerceIn(1, 100)
+        }
     }
 
     suspend fun persistDetailedLogging(enabled: Boolean) {
