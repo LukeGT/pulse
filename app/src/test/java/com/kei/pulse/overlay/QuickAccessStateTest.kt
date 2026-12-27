@@ -137,6 +137,49 @@ class QuickAccessStateTest {
     }
 
     @Test
+    fun `set fan hold headroom enables hold and switches between temp and thermal load`() {
+        val toLoad = QuickAccess.reduce(
+            base.copy(fanSmartEnabled = false, fanHoldHeadroom = false),
+            QuickAccessAction.SetFanHoldHeadroom(true),
+        )
+        assertTrue(toLoad.fanSmartEnabled)
+        assertTrue(toLoad.fanHoldHeadroom)
+        assertEquals(2, QuickAccess.fanControlIndex(toLoad))
+        assertEquals("SetFanHoldHeadroom true", QuickAccess.auditLabel(QuickAccessAction.SetFanHoldHeadroom(true)))
+
+        val toTemp = QuickAccess.reduce(toLoad, QuickAccessAction.SetFanHoldHeadroom(false))
+        assertTrue(toTemp.fanSmartEnabled)
+        assertFalse(toTemp.fanHoldHeadroom)
+        assertEquals(1, QuickAccess.fanControlIndex(toTemp))
+
+        val toCurve = QuickAccess.reduce(toLoad, QuickAccessAction.SetFanSmart(false))
+        assertFalse(toCurve.fanSmartEnabled)
+        assertEquals(0, QuickAccess.fanControlIndex(toCurve))
+    }
+
+    @Test
+    fun `set fan target headroom updates, steps by 1 percent, and clamps to sampler bounds`() {
+        val r = QuickAccess.reduce(base, QuickAccessAction.SetFanTargetHeadroom(1.15f))
+        assertEquals(1.15f, r.fanTargetHeadroom, 1e-4f)
+        assertEquals("SetFanTargetHeadroom 115%", QuickAccess.auditLabel(QuickAccessAction.SetFanTargetHeadroom(1.15f)))
+
+        assertEquals(
+            com.kei.pulse.model.ThermalHeadroomSampler.TARGET_MIN,
+            QuickAccess.reduce(base, QuickAccessAction.SetFanTargetHeadroom(0.5f)).fanTargetHeadroom,
+            1e-4f,
+        )
+        assertEquals(
+            com.kei.pulse.model.ThermalHeadroomSampler.TARGET_MAX,
+            QuickAccess.reduce(base, QuickAccessAction.SetFanTargetHeadroom(1.5f)).fanTargetHeadroom,
+            1e-4f,
+        )
+        assertEquals(1.01f, QuickAccess.stepTargetHeadroom(1.0f, +1), 1e-4f)
+        assertEquals(0.99f, QuickAccess.stepTargetHeadroom(1.0f, -1), 1e-4f)
+        assertEquals(0.80f, QuickAccess.stepTargetHeadroom(0.80f, -1), 1e-4f)
+        assertEquals(1.20f, QuickAccess.stepTargetHeadroom(1.20f, +1), 1e-4f)
+    }
+
+    @Test
     fun `set rgb color applies to both sticks`() {
         val r = QuickAccess.reduce(base, QuickAccessAction.SetRgbColor(0xFFFF0000.toInt()))
         assertEquals(0xFFFF0000.toInt(), r.rgbManualLeftColor)
