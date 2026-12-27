@@ -393,6 +393,8 @@ data class TelemetrySnapshot(
     val batteryPercent: Int? = null,
     val cpuTempC: Int? = null,
     val gpuTempC: Int? = null,
+    /** Android's thermal headroom forecast (1.0 = SEVERE); filled by the UI from [ThermalHeadroomSource], not read here. */
+    val thermalHeadroom: Float? = null,
     val batteryDrawMa: Int? = null,
     val batteryDrawW: Float? = null,
     /** False while charging/full — current_now then reads charger current, not system draw. */
