@@ -156,11 +156,15 @@ data class FanCurveEditorBindings(
     val targetTempC: Int,           // Smart-mode target SoC temperature
     val holdHeadroom: Boolean,      // Hold follows Android's thermal headroom instead of the temperature
     val targetHeadroom: Float,      // the headroom Hold keeps (1.0 = Android's SEVERE line)
+    val allowOff: Boolean,          // "Allow fan to turn off (0%)": the editor floor is 0 instead of 20
+    val minStartPercent: Int? = null,   // calibrated startup duty % (kick-start) when allowOff is on
+    val minSustainPercent: Int? = null, // calibrated sustain duty % floor when allowOff is on
     val calibrating: Boolean,
     val onCurveChange: (FanCurve) -> Unit,
     val onResponseStepChange: (Int) -> Unit,
     val onBiasChange: (Int) -> Unit,
     val onSmartToggle: (Boolean) -> Unit,
+    val onAllowOffChange: (Boolean) -> Unit,
     val onTargetTempChange: (Int) -> Unit,
     val onHoldHeadroomChange: (Boolean) -> Unit,
     val onTargetHeadroomChange: (Float) -> Unit,

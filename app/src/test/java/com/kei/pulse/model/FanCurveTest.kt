@@ -48,9 +48,10 @@ class FanCurveTest {
         assertEquals(100, curve.percentFor(95))
     }
 
-    @Test fun `clamps a too-low curve point up to MIN_PERCENT`() {
+    @Test fun `a low curve point is kept, the controller applies the floor`() {
         val low = FanCurve(listOf(FanCurvePoint(30, 5)))
-        assertEquals(FanCurve.MIN_PERCENT, low.percentFor(30))
+        assertEquals(5, low.percentFor(30))
+        assertEquals(FanCurve.OFF_PERCENT, FanCurve(listOf(FanCurvePoint(30, -5))).percentFor(30))
     }
 
     @Test fun `empty curve falls back to MIN_PERCENT`() {
@@ -117,5 +118,18 @@ class FanCurveTest {
     @Test fun `a zero bias returns the curve unchanged`() {
         val c = FanCurve(listOf(FanCurvePoint(30, 40)))
         assertEquals(c, c.shiftedBy(0))
+    }
+
+    @Test fun `bias clamps at the given floor, 20 by default`() {
+        val c = FanCurve(listOf(FanCurvePoint(30, 25), FanCurvePoint(60, 50)))
+        assertEquals(20, c.shiftedBy(-10).points.first().percent)
+        assertEquals(15, c.shiftedBy(-10, floor = 0).points.first().percent)
+        assertEquals(0, c.shiftedBy(-30, floor = 0).points.first().percent)
+    }
+
+    @Test fun `zero bias still clamps points below the given floor`() {
+        val c = FanCurve(listOf(FanCurvePoint(30, 0), FanCurvePoint(60, 50)))
+        assertEquals(listOf(20, 50), c.shiftedBy(0, floor = 20).points.map { it.percent })
+        assertEquals(listOf(0, 50), c.shiftedBy(0, floor = 0).points.map { it.percent })
     }
 }

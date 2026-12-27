@@ -194,7 +194,7 @@ private fun CustomFan(editor: FanCurveEditorBindings, liveTempC: Int?, liveDutyP
                 if (editor.holdHeadroom) TargetHeadroom(editor) else TargetTemp(editor)
             } else {
                 SectionTitle("Curve")
-                FanCurveGraph(pointsState, biasState, editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))
+                FanCurveGraph(pointsState, biasState, FanCurve.floorFor(editor.allowOff), editor.onCurveChange, liveTempC, liveDutyPercent, Modifier.fillMaxWidth().height(230.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Fan %  ↑", style = metaStyle(11.5.sp))
                     Text("Temperature °C  →", style = metaStyle(11.5.sp))
@@ -316,6 +316,26 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
         },
         style = metaStyle(12.sp),
     )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Allow fan to turn off (0%)", style = bodyStyle(15.sp, s.ink, FontWeight.SemiBold))
+            Text(
+                "Dangerous: a stopped fan can let the device overheat. The curve and Hold mode may go below 20 %; " +
+                    "full fan at 90 \u00B0C and Android's thermal floors still apply.",
+                style = metaStyle(12.5.sp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        PulseSwitch(checked = editor.allowOff, onCheckedChange = editor.onAllowOffChange)
+    }
+    if (editor.allowOff) {
+        val calSummary = if (editor.minStartPercent != null && editor.minSustainPercent != null) {
+            "Calibrated: starts at ${editor.minStartPercent} %, sustains down to ${editor.minSustainPercent} %."
+        } else {
+            "Not calibrated yet (using 20 % floor). Run Auto-calibrate to measure start & sustain speeds."
+        }
+        Text(calSummary, style = metaStyle(12.sp, s.accentBright))
+    }
     if (!editor.smartEnabled) {
         // Cooler / Quieter: shifts the whole curve up (cooler, louder) or down (quieter, warmer).
         val bias = biasState.value
@@ -341,7 +361,8 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
             modifier = Modifier.pulseFocusRing(RoundedCornerShape(50)),
         )
         EndLabels("Smoother", "Snappier")
-
+    }
+    if (!editor.smartEnabled || editor.allowOff) {
         Spacer(Modifier.height(2.dp))
         GhostButton(
             if (editor.calibrating) "Calibrating…" else "Auto-calibrate",
@@ -350,8 +371,13 @@ private fun ColumnScope.FanSettings(editor: FanCurveEditorBindings, biasState: M
             enabled = !editor.calibrating,
         )
         Text(
-            "Learns this fan's real speed range and quietest useful point, anchored to your idle temperature, and " +
-                "rebuilds the curve.",
+            if (editor.allowOff) {
+                "Sweeps upward from stopped to find the start speed, then downward to find the lowest sustain speed, " +
+                    "and rebuilds the curve."
+            } else {
+                "Learns this fan's real speed range and quietest useful point, anchored to your idle temperature, and " +
+                    "rebuilds the curve."
+            },
             style = metaStyle(12.sp),
         )
     }
@@ -387,6 +413,7 @@ private fun EndLabels(start: String, end: String) {
 private fun FanCurveGraph(
     pointsState: MutableState<List<FanCurvePoint>>,
     biasState: MutableState<Int>,
+    floorArg: Int,
     onCurveChangeArg: (FanCurve) -> Unit,
     liveTemp: Int?,
     liveDutyPercent: Int?,
@@ -399,10 +426,11 @@ private fun FanCurveGraph(
     val kneeFill = if (s.eclipse || s.crimson) Color.Black else s.cardBottom
     val grid = if (s.eclipse) Color.White.copy(alpha = 0.10f) else s.track
     val onCurveChange by rememberUpdatedState(onCurveChangeArg)
+    val floor by rememberUpdatedState(floorArg)
     val textMeasurer = rememberTextMeasurer()
     val tickStyle = metaStyle(9.5.sp)
     val markerLabelStyle = metaStyle(10.5.sp, markerColor)
-    fun effective() = FanCurve(pointsState.value).shiftedBy(biasState.value)
+    fun effective() = FanCurve(pointsState.value).shiftedBy(biasState.value, floor)
 
     val d = LocalDensity.current
     val padL = with(d) { 26.dp.toPx() } // room for the % tick labels
@@ -418,7 +446,7 @@ private fun FanCurveGraph(
                     val w = size.width - padL - padR; val h = size.height - padT - padB
                     val bias = biasState.value
                     // Hit-test against the EFFECTIVE knee positions (where the dots are drawn).
-                    val effPts = FanCurve(pointsState.value).shiftedBy(bias).points
+                    val effPts = FanCurve(pointsState.value).shiftedBy(bias, floor).points
                     var idx = -1; var best = Float.MAX_VALUE
                     effPts.forEachIndexed { i, p ->
                         val (nx, ny) = FanGraphGeometry.toNorm(p.tempC, p.percent)
@@ -426,7 +454,7 @@ private fun FanCurveGraph(
                         if (dist < best) { best = dist; idx = i }
                     }
                     val downNp = FanGraphGeometry.fromNorm(
-                        (down.position.x - left) / w, (down.position.y - top) / h,
+                        (down.position.x - left) / w, (down.position.y - top) / h, floor,
                     )
                     if (best > 60f || idx < 0) {
                         // Empty spot: a TAP adds a knee here; a SWIPE should scroll the page. Watch
@@ -441,7 +469,7 @@ private fun FanCurveGraph(
                             }
                         }
                         if (moved) return@awaitEachGesture // it was a scroll — leave it to the page
-                        val added = FanCurveEditing.addPoint(pointsState.value, downNp.tempC, downNp.percent - bias)
+                        val added = FanCurveEditing.addPoint(pointsState.value, downNp.tempC, downNp.percent - bias, floor)
                         if (added.size != pointsState.value.size) {
                             pointsState.value = added
                             onCurveChange(FanCurve(pointsState.value))
@@ -458,9 +486,9 @@ private fun FanCurveGraph(
                         change.consume()
                         val nx = (change.position.x - left) / w
                         dragNy = (change.position.y - top) / h
-                        val np = FanGraphGeometry.fromNorm(nx, dragNy)
+                        val np = FanGraphGeometry.fromNorm(nx, dragNy, floor)
                         pointsState.value = FanCurveEditing.movePointBiased(
-                            pointsState.value, idx, np.tempC, np.percent, bias,
+                            pointsState.value, idx, np.tempC, np.percent, bias, floor,
                         )
                     }
                     // Dragged off the bottom of the graph → DELETE the knee (keeps ≥ 2).

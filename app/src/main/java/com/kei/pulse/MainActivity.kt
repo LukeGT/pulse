@@ -381,11 +381,18 @@ class MainActivity : ComponentActivity() {
                                     targetTempC = settings.fanTargetTempC,
                                     holdHeadroom = settings.fanHoldHeadroom,
                                     targetHeadroom = settings.fanTargetHeadroom,
+                                    allowOff = settings.allowFanOff,
+                                    minStartPercent = settings.fanMinStartPercent,
+                                    minSustainPercent = settings.fanMinSustainPercent,
                                     calibrating = fanCalibrating,
                                     onCurveChange = ::onFanCurveChanged,
                                     onResponseStepChange = ::onFanResponseStepChanged,
                                     onBiasChange = ::onFanBiasChanged,
                                     onSmartToggle = ::onFanSmartToggled,
+                                    onAllowOffChange = { enabled ->
+                                        viewModel.setAllowFanOff(enabled)
+                                        ForegroundAppMonitorService.start(this@MainActivity)
+                                    },
                                     onTargetTempChange = ::onFanTargetTempChanged,
                                     onHoldHeadroomChange = { enabled ->
                                         viewModel.setFanHoldHeadroom(enabled)
