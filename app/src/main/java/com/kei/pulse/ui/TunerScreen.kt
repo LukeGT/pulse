@@ -343,6 +343,9 @@ fun MainTunerScreen(
                             // The fan mode set here applies during AutoTDP too (a Custom fan keeps running, cascaded).
                             onEdit = { fanPageOpen = true },
                             editFocus = fanEditFocus,
+                            holdHeadroom = fanCurveEditor?.holdHeadroom ?: false,
+                            targetHeadroom = fanCurveEditor?.targetHeadroom
+                                ?: com.kei.pulse.model.ThermalHeadroomSampler.TARGET_DEFAULT,
                         )
                         // Hidden where PULSE cannot drive the joystick lights (AYANEO — see DeviceLights).
                         if (com.kei.pulse.model.DeviceLights.supported) RgbCard(settings = appSettings, snap = snap, onEdit = onEditRgb)

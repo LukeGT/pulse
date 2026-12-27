@@ -27,16 +27,30 @@ object ThermalFanFloor {
     const val STATUS_SEVERE = 3
     const val STATUS_CRITICAL = 4
 
-    /** Minimum fan duty % for an Android thermal status; 0 = no floor. */
-    fun floorFor(status: Int): Int = when {
+    /**
+     * Minimum fan duty % for an Android thermal status; 0 = no floor. Applies from [startStatus]
+     * ([STATUS_SEVERE] by default; [STATUS_CRITICAL] when Hold thermal load is already regulating directly
+     * on Android's thermal headroom).
+     */
+    fun floorFor(status: Int, startStatus: Int = STATUS_SEVERE): Int = when {
+        status < startStatus -> 0
         status >= STATUS_CRITICAL -> 100
         status >= STATUS_SEVERE -> SEVERE_FLOOR_PERCENT
         else -> 0 // NONE / LIGHT / MODERATE: the user's curve or target stays in charge
     }
 
+    /**
+     * Status from which the thermal fan floor applies: [STATUS_CRITICAL] when Hold thermal load is active
+     * (the PI is already regulating on Android's thermal headroom, so the 45 % SEVERE floor is redundant),
+     * otherwise [STATUS_SEVERE] (upstream default for Curve and Hold temperature modes).
+     */
+    fun startStatusFor(holdThermalLoad: Boolean): Int =
+        if (holdThermalLoad) STATUS_CRITICAL else STATUS_SEVERE
+
     /** About stock Smart's duty under the load where #27's quiet fan tipped Android into SEVERE. */
     const val SEVERE_FLOOR_PERCENT = 45
 
     /** The fan duty to drive: the curve/PI's wish, raised to the thermal floor when Android says it's hot. */
-    fun apply(targetPercent: Int, status: Int): Int = maxOf(targetPercent, floorFor(status)).coerceAtMost(100)
+    fun apply(targetPercent: Int, status: Int, startStatus: Int = STATUS_SEVERE): Int =
+        maxOf(targetPercent, floorFor(status, startStatus)).coerceAtMost(100)
 }

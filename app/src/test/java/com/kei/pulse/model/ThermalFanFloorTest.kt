@@ -38,4 +38,22 @@ class ThermalFanFloorTest {
     @Test fun `unknown or negative statuses mean no floor`() {
         assertEquals(30, ThermalFanFloor.apply(30, status = -1))
     }
+
+    @Test fun `hold thermal load skips the SEVERE floor while keeping CRITICAL and above at 100 percent`() {
+        val start = ThermalFanFloor.startStatusFor(holdThermalLoad = true)
+        assertEquals(ThermalFanFloor.STATUS_CRITICAL, start)
+        assertEquals(0, ThermalFanFloor.floorFor(ThermalFanFloor.STATUS_SEVERE, start))
+        assertEquals(25, ThermalFanFloor.apply(25, status = ThermalFanFloor.STATUS_SEVERE, startStatus = start))
+        // CRITICAL (4), EMERGENCY (5), SHUTDOWN (6) still enforce 100 % floor.
+        assertEquals(100, ThermalFanFloor.apply(25, status = 4, startStatus = start))
+        assertEquals(100, ThermalFanFloor.apply(25, status = 5, startStatus = start))
+        assertEquals(100, ThermalFanFloor.apply(25, status = 6, startStatus = start))
+    }
+
+    @Test fun `curve and hold target temp keep the upstream SEVERE floor`() {
+        val start = ThermalFanFloor.startStatusFor(holdThermalLoad = false)
+        assertEquals(ThermalFanFloor.STATUS_SEVERE, start)
+        assertEquals(45, ThermalFanFloor.floorFor(ThermalFanFloor.STATUS_SEVERE, start))
+        assertEquals(45, ThermalFanFloor.apply(25, status = ThermalFanFloor.STATUS_SEVERE, startStatus = start))
+    }
 }
